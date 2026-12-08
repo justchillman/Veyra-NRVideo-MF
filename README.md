@@ -118,6 +118,17 @@ One LCC5046B on an NVIDIA RTX 4080 / 4K 60 Hz display, a console game locked at 
 - **MF MJPEG at 4K60 is not recommended:** it used the most CPU, dropped 11-57 capture frames per minute and showed a 1% low of 30 fps in 2 of 3 runs. Use MF NV12 or DirectShow MJPEG at 4K60. The cause was not investigated.
 - The "capture age" statistic from the test harness (about 33 ms MF NV12 vs 47 ms DirectShow MJPEG at 4K) uses different starting points in the two backends and is **not an end-to-end latency**. An independent PresentMon measurement on the PushFPS 4.5.9 base (not this fork) found MF NV12 about 5-11 ms lower latency than DirectShow MJPEG at 4K60; it has not been repeated on this fork.
 - **Latency, driver timestamp → Present return (4K60, same setup, 2 interleaved runs per mode, p50):** MF NV12 **41.8 / 44.4 ms**, DirectShow MJPEG **70.1 / 70.8 ms**, MF MJPEG **85.4 / 85.1 ms** (the last also dropped 31-46 capture frames per run). The split for MF NV12 vs DirectShow MJPEG was about 9 vs 22 ms from the device timestamp to the callback, and about 33-35 vs 47 ms from the callback to Present return (the DirectShow figure includes the CPU MJPEG decode). Method: each sample's device timestamp (MF: `MFSampleExtension_DeviceTimestamp`; DirectShow: sample stream time plus the graph run time, which is approximate by a few ms) is joined to Veyra's frame trace for real frames only, after 12 s of warm-up. This is **not** screen latency: it ends when `Present` returns, and generated frames are not included. DirectShow has no 4K60 NV12 mode on this card, so no NV12 DirectShow row exists. Tools: `scripts/acceptance/capture-latency-ab.py` and `capture-latency-analyze.py` (`VEYRA_TEST_CAPTURE_TS_LOG`, `VEYRA_TEST_PACING_TRACE`).
+
+**Latency, device timestamp → Present return (3840x2160 60 fps, VFG 2x, Deduplicate Fixed 60→30, real frames only; ms, median; two interleaved runs per mode shown as run 1 / run 2)**
+
+| Mode | Device → callback | Callback → Present return | **Device → Present return** | Capture frames dropped |
+|---|---:|---:|---:|---:|
+| **NV12 · MF** | 9.0 / 8.9 | 32.8 / 35.5 | **41.8 / 44.4** | 0 / 0 |
+| MJPEG · DirectShow | 22.5 / 23.4 | 47.5 / 47.4 | **70.1 / 70.8** | 0 / 0 |
+| MJPEG · MF | 2.3 / 2.3 | 83.1 / 82.8 | **85.4 / 85.1** | 31 / 46 |
+
+DirectShow has no 4K60 NV12 mode on this card. The DirectShow "device → callback" value is approximate (stream time plus graph start time); the callback → Present column does not depend on it. Present return is not screen latency.
+
 - Audio was off in these runs; A/V sync, colour accuracy, HDR, other cards and other GPUs are untested. Raw data and scripts: `scripts/acceptance/capture-backend-ab.py`, `scripts/acceptance/capture-thread-profile.py` and the `capture-llano-*-vfg` scenarios in `tests/integration/PresentationPacingTests.cpp` (paths in the scripts are specific to the maintainer's machine).
 
 ## Upstream base · 2.2.5
