@@ -36,6 +36,9 @@ def one(tag,scenario):
 
     # sample CPU only during the measurement window: start after 12s warm-up
     time.sleep(SKIP-3)
+    pm=None
+    if os.environ.get('VEYRA_AB_PRESENTMON'):
+        pm=subprocess.Popen([os.environ['VEYRA_AB_PRESENTMON'],'--process_id',str(p.pid),'--output_file',str(out/'presentmon.csv'),'--v2_metrics','--no_console_stats','--timed','38','--terminate_after_timed','--session_name','VeyraAB','--stop_existing_session'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     cpu0=cpu_seconds(p.pid); t0=time.time(); sy0=sys_times()
     deadline=time.time()+SEC-(SKIP-3)-5
     while time.time()<deadline and p.poll() is None: time.sleep(0.5)
@@ -44,6 +47,9 @@ def one(tag,scenario):
     c1=cpu_seconds(p.pid) if p.poll() is None else None
     if c1 is not None and cpu0 is not None: cpu_pct=100*(c1-cpu0)/(time.time()-t0)/(os.cpu_count() or 1)
     p.wait(timeout=180); f.close()
+    if pm:
+        try: pm.wait(timeout=30)
+        except Exception: pm.kill()
     qf,P,S=gate.parse_scanout_csv(out/'scanout.csv')
     sc=gate.analyze_real_scanout(P,S,qf,SKIP)
     rows=[l.split(',') for l in (out/'capture-snapshots.csv').read_text().splitlines()[1:] if l]
@@ -56,6 +62,16 @@ def one(tag,scenario):
         received=int(rows[-1][1])-int(rows[0][1]) if rows else None,
         captureAgeMeanMs=round(statistics.mean(age),2) if age else None, captureAgeP95Ms=round(statistics.mean(p95),2) if p95 else None,
         submitFpsMean=round(statistics.mean(sub),2) if sub else None, cpuPctOfAllThreads=round(cpu_pct,2) if cpu_pct is not None else None,systemBusyPct=round(sys_busy_pct(sy0,sy1),2))
+    if pm and (out/'presentmon.csv').exists():
+        import csv
+        rows=list(csv.DictReader(open(out/'presentmon.csv',encoding='utf8',errors='replace')))
+        def col(*names):
+            for n in names:
+                if rows and n in rows[0]: return [float(r[n]) for r in rows if r.get(n) not in ('','NA',None)]
+            return []
+        until=col('DisplayLatency','MsUntilDisplayed'); btw=col('DisplayedTime','MsBetweenDisplayChange'); api=col('FrameTime','MsInPresentAPI')
+        pctl=lambda v,q:round(sorted(v)[int(q*(len(v)-1))],3) if v else None
+        res['presentmon']={'rows':len(rows),'displayLatencyP50':pctl(until,.5),'displayLatencyP95':pctl(until,.95),'displayedTimeP50':pctl(btw,.5),'displayedTimeP99':pctl(btw,.99),'frameTimeP50':pctl(api,.5),'frameTimeP99':pctl(api,.99),'modes':sorted({r.get('PresentMode','?') for r in rows}),'cols':list(rows[0].keys())[:40] if rows else []}
     (out/'result.json').write_text(json.dumps(res,indent=1))
     print(json.dumps(res),flush=True)
     return res
