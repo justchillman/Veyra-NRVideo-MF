@@ -337,8 +337,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     if (length == 0 || length >= std::size(executable)) return 1;
     const auto root = fs::path(executable).parent_path();
     const auto versions = root / versionsFolder;
+#ifndef VEYRA_FORK_NO_UPDATER
     // Clean up previous self-updated launcher backup if present.
     if (plainPath(root / oldLauncherName, false)) DeleteFileW((root / oldLauncherName).c_str());
+#endif
     if (packageFlavor(root).empty() || !plainPath(root / versionState, false))
         return showError(L"便携包文件不完整，请重新解压。\nExtract the complete Veyra portable ZIP.");
 
@@ -389,6 +391,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     if (state.current.empty()) return showError(L"便携包版本记录损坏。\nInvalid Veyra version record.");
 
     auto rollback = [&] {
+#ifdef VEYRA_FORK_NO_UPDATER
+        // Never activate an upstream or stale rollback in the fork.
+        return false;
+#else
         // Option A rollback: swap rollback\ back into stable app\.
         const auto stableDir = root / activeFolder;
         const auto rollbackDir = root / rollbackFolder;
@@ -421,11 +427,14 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         const auto updates = root / updateFolder;
         if (plainPath(updates, true)) writeSmallFile(updates / L"result.txt", "rolled-back\n");
         return true;
+#endif
     };
     if (manualRollback && !rollback())
         return showError(L"没有可恢复的版本。\nNo previous version is available.");
 
+#ifndef VEYRA_FORK_NO_UPDATER
     cleanOverwriteResidue(root, activeVersionDirectory(root, state), state);
+#endif
     prepareGameSub(root);
 
     auto args = std::move(initialArgs);
@@ -435,7 +444,12 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         const auto currentProfile = resolveProfile(root, playerArgs);
         instance::clearOwnerStamp(currentProfile);
         const auto started = GetTickCount64();
+#ifdef VEYRA_FORK_NO_UPDATER
+        // Do not follow legacy upstream versions/ directories in this fork.
+        const auto activeDir = root / activeFolder;
+#else
         const auto activeDir = activeVersionDirectory(root, state);
+#endif
         const auto program = activeDir / playerName;
         auto result = run(program, playerArgs);
         if (!result.failure && (result.exitCode == kInvalidImage || result.exitCode == kInvalidImageNotMz
@@ -460,6 +474,11 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             return static_cast<int>(result.exitCode);
         }
         if (result.exitCode == applyExitCode) {
+#ifdef VEYRA_FORK_NO_UPDATER
+            // Refuse activation even if a child or old staged data requests it.
+            instance::clearOwnerStamp(currentProfile);
+            return 1;
+#else
             instance::clearOwnerStamp(currentProfile);
             const auto worker = activeDir / workerName;
             // Verify signature & prepared digest via worker, then release all handles
@@ -487,6 +506,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
                     writeSmallFile(updates / L"result.txt", "worker-failed\n");
             }
             return 0;
+#endif
         } else if (result.exitCode == 42 || result.exitCode == overlayRestartExitCode) {
             args = {L"--page", L"set"};
             for (size_t i = 0; i + 1 < playerArgs.size(); ++i)

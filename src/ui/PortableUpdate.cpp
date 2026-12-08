@@ -123,8 +123,10 @@ ArchiveResult fetchArchive(QNetworkAccessManager& network, QUrl url, const Updat
 }
 }
 
-PortableUpdate::PortableUpdate(const QString& version, QObject* parent)
+PortableUpdate::PortableUpdate(const QString& version, QObject* parent, bool updatesEnabled)
     : QObject(parent), installed_(releaseVersion(version)), key_(updatePublicKey()) {
+    // A fork must not resume an upstream update previously staged in this profile.
+    if (!updatesEnabled) return;
     if (!QCoreApplication::arguments().contains(QStringLiteral("--managed-portable"))
         || installed_.isEmpty() || key_.size() != 32) return;
     const auto directory = std::filesystem::path(QCoreApplication::applicationDirPath().toStdWString());

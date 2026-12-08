@@ -18,7 +18,7 @@ class UpdateChecker final : public QObject {
 public:
     explicit UpdateChecker(QString currentVersion, QObject* parent = nullptr,
         QUrl endpoint = veyra::portable::releaseApiUrl(),
-        int timeoutMs = 12000);
+        int timeoutMs = 12000, bool updatesEnabled = true);
     ~UpdateChecker() override;
     bool checking() const { return reply_ != nullptr; }
     QString latestVersion() const { return latestVersion_; }
@@ -46,6 +46,7 @@ private:
     QByteArray body_;
     QString failure_;
     int timeoutMs_;
+    bool updatesEnabled_;
     bool automaticScheduled_ = false, manual_ = false;
     bool usingMirror_ = false;
     veyra::portable::DownloadRoute route_ = veyra::portable::DownloadRoute::GitHub;

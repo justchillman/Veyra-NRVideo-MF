@@ -687,6 +687,10 @@ static int runApplication(int argc, char** argv, QString& restartProgram, QStrin
         for (int i = 1; i < count; ++i) launchArgs.emplace_back(args[i]);
         LocalFree(args);
     }
+    // Qt may expose a lossy narrow-ANSI argument list on Windows ('?' for characters
+    // outside the active code page). File paths and URLs must use the wide command line.
+    QStringList wideCommandLine{QStringLiteral("veyra")};
+    for (const auto& value : launchArgs) wideCommandLine << QString::fromStdWString(value);
     auto legacyDirectory = veyra::runtime::userDataDirectory();
     auto dataDirectory = legacyDirectory / L"user-data-2.0.0";
     bool explicitDataDirectory = false, obsGameCaptureArg = false, overlayCompatRestart = false, hasExitAfter = false;
@@ -1013,7 +1017,7 @@ static int runApplication(int argc, char** argv, QString& restartProgram, QStrin
     // extension falls back to when the player is not running. Parsed here because
     // the bridge below consumes it; the handler is installed by install-protocol.cmd.
     QString protocolUrl;
-    for (const QString& a : QCoreApplication::arguments()) {
+    for (const QString& a : wideCommandLine) {
         protocolUrl = protocolTarget(a);
         if (!protocolUrl.isEmpty()) break;
     }
@@ -1170,7 +1174,7 @@ static int runApplication(int argc, char** argv, QString& restartProgram, QStrin
     //   --video-probe <normal|hidden|no-region|covers-only>  native-window diagnosis
     //   --diagnostic-trace <dir>  start a 性能诊断 recording into <dir> at launch
     //   --diagnostic-seconds <n>  its length (30–1800, default 180)
-    const QStringList args = QCoreApplication::arguments();
+    const QStringList args = wideCommandLine;
     QString openPath;
     QVariantMap testOptions;
     if (updateProbe) testOptions.insert(QStringLiteral("portableUpdateProbe"), true);

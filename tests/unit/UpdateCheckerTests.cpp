@@ -47,6 +47,24 @@ public:
 class UpdateCheckerTests : public QObject {
     Q_OBJECT
 private slots:
+    void forkUpdatesDisabled() {
+        Server server;
+        UpdateChecker checker("2.0.7", nullptr, server.endpoint(), 200, false);
+        QSignalSpy done(&checker, &UpdateChecker::completed), notices(&checker, &UpdateChecker::notice);
+        checker.startAutomaticCheck();
+        checker.check(false);
+        checker.check(true);
+        checker.portableUpdate()->selectRelease("2.0.8");
+        checker.portableUpdate()->start();
+        QCOMPARE(done.size(), 2);
+        QCOMPARE(done[0][0].toString(), QString("disabled"));
+        QCOMPARE(notices.size(), 1);
+        QCOMPARE(checker.checking(), false);
+        QCOMPARE(checker.portableUpdate()->available(), false);
+        QCOMPARE(checker.portableUpdate()->ready(), false);
+        QTest::qWait(300);
+        QCOMPARE(server.requests, 0);
+    }
     void response_data() {
         QTest::addColumn<QString>("local"); QTest::addColumn<QByteArray>("body");
         QTest::addColumn<int>("http"); QTest::addColumn<QString>("result");
