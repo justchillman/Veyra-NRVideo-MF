@@ -495,6 +495,11 @@ int wmain(int argc,wchar_t** argv){try{
         ui::CapturePreferenceStore store(argv[1]);ui::CapturePreferences p{L"\\\\?\\usb#video-\u91c7\u96c6",L"1920:1080:166833:{SUBTYPE}:RGB32",L"{audio-endpoint}",-3,2};
         require(store.load().videoPath.empty(),"fresh capture preference empty");require(store.save(p),"capture preference atomic save");
         const auto restored=store.load();require(restored.videoPath==p.videoPath&&restored.formatKey==p.formatKey&&restored.audioPath==p.audioPath&&restored.audioMode==p.audioMode&&restored.colorOverride==p.colorOverride,"capture stable identifiers and Unicode round trip");
+        for(bool mf:{false,true}){
+            auto incomplete=p;incomplete.formatKey.clear();incomplete.backendSet=true;incomplete.mediaFoundation=mf;
+            require(store.save(incomplete)&&store.load().backendSet&&store.load().mediaFoundation==mf&&store.load().formatKey.empty(),
+                    "explicit capture backend survives restart before a format is chosen");
+        }
         auto elgato=p;
         elgato.audioMode=0;
         elgato.audioPath=LR"(@device:cm:{category}\wave:{elgato})";
@@ -537,6 +542,10 @@ int wmain(int argc,wchar_t** argv){try{
         const auto profiles=store.load();
         require(profiles.colorForDevice(L"card-A")==5&&profiles.colorForDevice(L"card-B")==10&&profiles.colorForDevice(L"new-card")==0,"independent device PQ limited and HLG full survive restart");
         p.colorOverride=12;require(!store.save(p),"invalid packed color rejected");
+        for(unsigned transfer=0;transfer<4;++transfer){
+            p.colorOverride=source::captureColorOverride(3,2,transfer);
+            require(store.save(p)&&source::captureSdrTransfer(store.load().colorOverride)==transfer,"capture SDR transfer survives restart");
+        }
         for(unsigned space=0;space<4;++space)for(unsigned range=0;range<3;++range){
             const unsigned packed=source::captureColorOverride(space,range);
             pipeline::ColorDescription color; color.range=pipeline::ColorRange::Full;

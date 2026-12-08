@@ -199,6 +199,16 @@ DialogLayer {
     DialogSection { text: qsTr("设备") }
     DialogGroup {
         VRow {
+            label: qsTr("Capture backend")
+            hint: qsTr("Media Foundation is experimental. Some compressed subtypes are unavailable; choose DirectShow for those modes or if audio is unavailable.")
+            VSeg {
+                objectName: "capture-backend"
+                options: [{ id: "dshow", label: "DirectShow" }, { id: "mf", label: "Media Foundation" }]
+                current: veyra.captureMediaFoundation ? "mf" : "dshow"
+                onPicked: id => veyra.captureMediaFoundation = id === "mf"
+            }
+        }
+        VRow {
             id: videoDeviceRow
             label: qsTr("视频输入设备")
             hint: veyra.captureQueryTimedOut ? veyra.captureStatus
@@ -557,6 +567,16 @@ DialogLayer {
                 options: [{ id: "0", label: qsTr("自动") }, { id: "1", label: qsTr("有限 · Limited") }, { id: "2", label: qsTr("完全 · Full") }]
                 current: String(veyra.captureColorRange)
                 onPicked: id => veyra.captureColorRange = Number(id)
+            }
+        }
+        VRow {
+            label: qsTr("SDR transfer curve")
+            hint: qsTr("Auto preserves the existing capture appearance. Applies to SDR capture only; reconnect to apply.")
+            VSeg {
+                objectName: "capture-sdr-transfer"
+                options: [{ id: "0", label: qsTr("自动") }, { id: "1", label: "sRGB" }, { id: "2", label: "BT.709" }, { id: "3", label: "BT.1886 · 2.4" }]
+                current: String(veyra.captureSdrTransfer)
+                onPicked: id => veyra.captureSdrTransfer = Number(id)
             }
         }
         VRow {

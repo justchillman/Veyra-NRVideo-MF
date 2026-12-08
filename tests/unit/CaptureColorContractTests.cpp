@@ -1,5 +1,7 @@
 #include "veyra/source/CaptureMediaType.h"
 #include "veyra/source/NativeCaptureSink.h"
+#include "veyra/source/CaptureCompressedDecoder.h"
+#include "veyra/source/CaptureColorOverride.h"
 #include "CaptureFormatCases.h"
 #include "ElgatoHdrCases.h"
 #include "BlackmagicCaptureCases.h"
@@ -54,6 +56,28 @@ int main(){
     DXVA2_ExtendedFormat ext{};ext.NominalRange=DXVA2_NominalRange_0_255;ext.VideoTransferMatrix=DXVA2_VideoTransferMatrix_BT709;vi.dwControlFlags=ext.value|AMCONTROL_COLORINFO_PRESENT;
     check(source::captureMediaLayout(type,layout)&&layout.color.range==pipeline::ColorRange::Full&&!layout.color.rangeAssumed&&layout.color.matrix==pipeline::YuvMatrix::BT709&&!layout.color.matrixAssumed,"honor explicit matrix and range");
     auto resolved=pipeline::resolveFrameColor(*frame,layout.color);check(resolved.transfer==pipeline::TransferFunction::SRGB&&resolved.transferAssumed&&resolved.range==pipeline::ColorRange::Full,"source contract survives graph resolution");
+    for(unsigned choice=0;choice<4;++choice){
+        auto manual=layout.color;
+        source::applyCaptureColorOverride(manual,source::captureColorOverride(0,0,choice));
+        const auto actual=pipeline::resolveFrameColor(*frame,manual);
+        check(pipeline::workingTransferCode(actual)==(choice<2?1u:choice==2?2u:3u),"SDR transfer chooses intended working decode");
+        if(choice){
+            frame->color_trc=AVCOL_TRC_SMPTE2084;
+            check(pipeline::resolveFrameColor(*frame,manual).transfer==pipeline::TransferFunction::PQ,"manual SDR transfer does not override HDR metadata");
+            frame->color_trc=AVCOL_TRC_UNSPECIFIED;
+        }
+    }
+    {
+        AVFrame compressed{}; compressed.format=AV_PIX_FMT_NV12; compressed.width=4; compressed.height=2;
+        compressed.color_range=AVCOL_RANGE_MPEG;
+        const auto overrideValue=source::captureColorOverride(0,2,3);
+        const auto color=source::resolveCompressedCaptureColor(compressed,{},overrideValue);
+        check(color.range==pipeline::ColorRange::Full&&compressed.color_range==AVCOL_RANGE_JPEG&&
+              pipeline::workingTransferCode(color)==3,"compressed capture applies SDR transfer and explicit range after metadata");
+        compressed.color_trc=AVCOL_TRC_SMPTE2084;
+        check(source::resolveCompressedCaptureColor(compressed,{},overrideValue).transfer==pipeline::TransferFunction::PQ,
+              "compressed capture keeps HDR transfer when SDR curve selected");
+    }
     ext.VideoTransferFunction=DXVA2_VideoTransFunc_709;vi.dwControlFlags=ext.value|AMCONTROL_COLORINFO_PRESENT;
     check(source::captureMediaLayout(type,layout)&&layout.color.preserveSdrCodeValues&&!layout.color.transferAssumed&&pipeline::workingTransferCode(layout.color)==1,"explicit BT709 metadata retained; working decode reverses the SDR sink encode");
     ext.VideoTransferFunction=DXVA2_VideoTransFunc_Unknown;

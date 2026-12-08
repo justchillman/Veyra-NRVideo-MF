@@ -521,6 +521,7 @@ struct QmlPlayerBridge::Impl {
         return cache.list;
     }
     std::wstring captureFormatKey;
+    bool captureMediaFoundation = true;
     std::wstring captureResolutionChoice, captureRateChoice;
     std::wstring captureRequestedResolution;
     int captureAudioChoice = source::kCaptureAudioDisabled;
@@ -842,6 +843,7 @@ struct QmlPlayerBridge::Impl {
             if(!savePrefs())return false;
         }
         capturePrefs.colorOverride=captureColor;capturePrefs.requestedFps=captureFps;
+        capturePrefs.backendSet=true;capturePrefs.mediaFoundation=captureMediaFoundation;
         if(capturePrefs.deviceColors.size()<128||capturePrefs.deviceColors.contains(captureDevice))capturePrefs.deviceColors[captureDevice]=captureColor;
         if(!captureAudioMissing){
             const auto* audio=captureAudioChoice>=0&&size_t(captureAudioChoice)<captureAudio.size()?&captureAudio[size_t(captureAudioChoice)]:nullptr;

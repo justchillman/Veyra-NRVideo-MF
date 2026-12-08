@@ -25,10 +25,13 @@ extern "C" {
 namespace veyra::source {
 
 pipeline::ColorDescription resolveCompressedCaptureColor(AVFrame& frame,const pipeline::ColorDescription& fallback,unsigned rangeOverride) {
-    auto color=pipeline::resolveFrameColor(frame,fallback);
+    auto selected=fallback;
+    if(rangeOverride) applyCaptureColorOverride(selected,rangeOverride);
+    auto color=pipeline::resolveFrameColor(frame,selected);
     if(rangeOverride){
         applyCaptureColorOverride(color,rangeOverride);
-        frame.color_range=color.range==pipeline::ColorRange::Limited?AVCOL_RANGE_MPEG:AVCOL_RANGE_JPEG;
+        if(captureColorRange(rangeOverride))
+            frame.color_range=color.range==pipeline::ColorRange::Limited?AVCOL_RANGE_MPEG:AVCOL_RANGE_JPEG;
     }
     return color;
 }
@@ -73,6 +76,8 @@ struct CaptureCompressedDecoder::Impl {
     AVCodecParameters* parameters = nullptr;
     SwsContext* sws = nullptr;
     bool nativeSoftwareExtent = false;
+    bool preservePrecision = false;
+    unsigned captureInputRange = 0;
     bool stream = false;               // setStreamProfile(): PC / Xbox streaming
     bool preferD3D11VA = false;        // setPreferD3D11VA(): H.264 also takes leased D3D11VA
     bool hardwareRequested = false;
@@ -125,7 +130,7 @@ struct CaptureCompressedDecoder::Impl {
         return true;
     }
 
-    void copyFrameProperties(const AVFrame& frame, AVFrame* target, bool targetFullRange)
+    bool copyFrameProperties(const AVFrame& frame, AVFrame* target, bool targetFullRange)
     {
         target->pts = frame.pts;
         target->best_effort_timestamp = frame.best_effort_timestamp;
@@ -137,6 +142,20 @@ struct CaptureCompressedDecoder::Impl {
         target->color_primaries = frame.color_primaries;
         target->color_trc = frame.color_trc;
         target->color_range = targetFullRange ? AVCOL_RANGE_JPEG : AVCOL_RANGE_MPEG;
+        if(preservePrecision){
+            target->chroma_location = frame.chroma_location;
+            // Preserve captureUploadFrame's opaque_ref: av_frame_copy_props
+            // replaces it. Clear stale HDR side data before copying this frame.
+            while(target->nb_side_data)av_frame_remove_side_data(target,target->side_data[0]->type);
+            for(int i=0;i<frame.nb_side_data;++i){
+                const auto* input=frame.side_data[i];
+                auto* output=av_frame_new_side_data(target,input->type,input->size);
+                if(!output){error="cannot copy decoded frame side data";++failures;return false;}
+                std::memcpy(output->data,input->data,input->size);
+                if(av_dict_copy(&output->metadata,input->metadata,0)<0){error="cannot copy decoded frame side-data metadata";++failures;return false;}
+            }
+        }
+        return true;
     }
 
     void close()
@@ -184,14 +203,17 @@ struct CaptureCompressedDecoder::Impl {
         return decoder.openSoftware(parameters, 1, 10000000, threads, true);
     }
 
-    bool convertToNv12(const AVFrame& frame, AVFrame* target)
+    bool convertToCaptureFormat(const AVFrame& frame, AVFrame* target)
     {
         AVPixelFormat sourceFormat = AVPixelFormat(frame.format);
         if (sourceFormat == AV_PIX_FMT_YUVJ422P) sourceFormat = AV_PIX_FMT_YUV422P;
         else if (sourceFormat == AV_PIX_FMT_YUVJ420P) sourceFormat = AV_PIX_FMT_YUV420P;
         else if (sourceFormat == AV_PIX_FMT_YUVJ444P) sourceFormat = AV_PIX_FMT_YUV444P;
-        if (const auto* description = av_pix_fmt_desc_get(sourceFormat)) {
-            if (description->comp[0].depth > 8 && !depthWarningLogged) {
+        const auto* description=av_pix_fmt_desc_get(sourceFormat);
+        if(preservePrecision&&!description){error="cannot determine compressed capture sample depth";++failures;return false;}
+        if (description) {
+            if(preservePrecision&&description->comp[0].depth>10){error="capture source exceeds the supported 10-bit P010 precision";++failures;return false;}
+            if (!preservePrecision && description->comp[0].depth > 8 && !depthWarningLogged) {
                 depthWarningLogged = true;
                 log::warn("capture-decode", std::format(
                     "codec={} bitstream is {}-bit; converting to 8-bit NV12 because the capture ingress contract is 8-bit SDR (a P010/HDR capture contract is not implemented)",
@@ -199,23 +221,24 @@ struct CaptureCompressedDecoder::Impl {
             }
         }
         const bool native=stream&&nativeSoftwareExtent;
+        const AVPixelFormat targetFormat=preservePrecision?AV_PIX_FMT_P010:AV_PIX_FMT_NV12;
         const int outputWidth=native?frame.width:int(width),outputHeight=native?frame.height:int(height);
         if(outputWidth<=0||outputHeight<=0||outputWidth>D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION||
            outputHeight>D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION){
             error="invalid decoded video extent";++failures;return false;
         }
         if(target->width!=outputWidth||target->height!=outputHeight||
-           target->format!=AV_PIX_FMT_NV12||!target->data[0]||!target->data[1]){
+           target->format!=targetFormat||!target->data[0]||!target->data[1]){
             if(!native){error="fixed capture target extent or buffer does not match";++failures;return false;}
             av_frame_unref(target);
-            target->format=AV_PIX_FMT_NV12;target->width=outputWidth;target->height=outputHeight;
+            target->format=targetFormat;target->width=outputWidth;target->height=outputHeight;
             if(av_frame_get_buffer(target,32)<0){error="native-size stream output allocation failed";++failures;return false;}
         }
-        if (planarToNv12(frame, target)) { copyFrameProperties(frame, target, true); return true; }
+        if (!preservePrecision&&planarToNv12(frame, target)) return copyFrameProperties(frame, target, true);
         // swscale cannot supply the analysis pixels of an upload-backed target.
         pipeline::useCaptureUploadCpuPlanes(*target);
         sws = sws_getCachedContext(sws, frame.width, frame.height, sourceFormat,
-            outputWidth, outputHeight, AV_PIX_FMT_NV12, SWS_BILINEAR, nullptr, nullptr, nullptr);
+            outputWidth, outputHeight, targetFormat, SWS_BILINEAR, nullptr, nullptr, nullptr);
         if (sws == nullptr) {
             error = "swscale context creation failed";
             ++failures;
@@ -225,8 +248,11 @@ struct CaptureCompressedDecoder::Impl {
         // MJPEG samples are full-range JPEG planes and the declared ingress
         // contract for that path is full-range NV12. Compressed video keeps
         // the bitstream's own range and lands on the standard limited NV12.
-        const int sourceFullRange = (codec == CaptureCodec::Mjpeg || frame.color_range == AVCOL_RANGE_JPEG) ? 1 : 0;
-        const int targetFullRange = codec == CaptureCodec::Mjpeg ? 1 : 0;
+        const int sourceFullRange = preservePrecision&&captureInputRange ? int(captureInputRange==2)
+            : (codec == CaptureCodec::Mjpeg || frame.color_range == AVCOL_RANGE_JPEG) ? 1 : 0;
+        // The MF P010 path interprets manual range before conversion and keeps
+        // that same range at the output. DirectShow keeps its existing policy.
+        const int targetFullRange = preservePrecision ? sourceFullRange : codec == CaptureCodec::Mjpeg ? 1 : 0;
         sws_setColorspaceDetails(sws, coefficients, sourceFullRange, coefficients, targetFullRange, 0, 1 << 16, 1 << 16);
         uint8_t* destination[4] = { target->data[0], target->data[1], nullptr, nullptr };
         const int destinationStride[4] = { target->linesize[0], target->linesize[1], 0, 0 };
@@ -235,8 +261,7 @@ struct CaptureCompressedDecoder::Impl {
             ++failures;
             return false;
         }
-        copyFrameProperties(frame, target, targetFullRange != 0);
-        return true;
+        return copyFrameProperties(frame, target, targetFullRange != 0);
     }
 };
 
@@ -403,7 +428,7 @@ bool CaptureCompressedDecoder::decode(const uint8_t* data, size_t bytes, int64_t
             return true;
         }
         const auto decoded = std::chrono::steady_clock::now();
-        if (!p.convertToNv12(*frame, nv12Target)) return false;
+        if (!p.convertToCaptureFormat(*frame, nv12Target)) return false;
         average(p.decodeMs, started, decoded);
         average(p.convertMs, decoded, std::chrono::steady_clock::now());
         *out = nv12Target;
@@ -418,6 +443,8 @@ bool CaptureCompressedDecoder::decode(const uint8_t* data, size_t bytes, int64_t
 }
 
 void CaptureCompressedDecoder::preserveSoftwareStreamExtent(bool enabled) { p_->nativeSoftwareExtent=enabled; }
+void CaptureCompressedDecoder::preserveCapturePrecision(bool enabled) { p_->preservePrecision=enabled; }
+void CaptureCompressedDecoder::setCaptureInputRange(unsigned range) { p_->captureInputRange=range<=2?range:0; }
 
 bool CaptureCompressedDecoder::opened() const { return p_->decoder.opened(); }
 bool CaptureCompressedDecoder::hardwareActive() const { return p_->hardware; }

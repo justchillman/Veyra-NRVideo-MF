@@ -18,6 +18,83 @@ extern "C" {
 #include <libavutil/imgutils.h>
 }
 int wmain(int argc,wchar_t** argv){
+    if(argc==3&&wcscmp(argv[1],L"--compare-backend-formats")==0){
+        if(FAILED(CoInitializeEx(nullptr,COINIT_MULTITHREADED)))return 2;
+        using namespace veyra::source;
+        const auto devices=CaptureCardSource::deviceDetails();
+        const auto device=std::find_if(devices.begin(),devices.end(),[&](const auto& d){return d.name==argv[2];});
+        if(device==devices.end()){wprintf(L"FAIL capture device missing\n");CoUninitialize();return 1;}
+        CaptureFormatQueryInfo dsQuery{},mfQuery{};
+        const auto ds=CaptureCardSource::formatsByPath(device->path,&dsQuery);
+        const auto mf=CaptureCardSource::mediaFoundationFormatsByPath(device->path,&mfQuery);
+        for(const auto& [backend,formats]:{std::pair{L"DS",&ds},std::pair{L"MF",&mf}}){
+            for(const auto& f:*formats)wprintf(L"%ls|%ls|%ux%u|%.3f|supported=%d|interlaced=%d\n",backend,f.pixel.c_str(),f.width,f.height,f.fps,f.supported?1:0,f.interlaced?1:0);
+        }
+        wprintf(L"QUERY|DS=%ld MF=%ld|count=%zu,%zu\n",dsQuery.code,mfQuery.code,ds.size(),mf.size());
+        CoUninitialize();return dsQuery.code||mfQuery.code?1:0;
+    }
+    const bool pixelMode=argc==5&&wcscmp(argv[1],L"--capture-pixel-1440p60")==0;
+    if(pixelMode||(argc==3&&wcscmp(argv[1],L"--mf-1440p60-nv12")==0)||
+       ((argc==4||argc==5)&&wcscmp(argv[1],L"--capture-1440p60-nv12")==0)){
+        if(FAILED(CoInitializeEx(nullptr,COINIT_MULTITHREADED)))return 2;
+        const bool mf=argc==3||wcscmp(argv[3],L"mf")==0;
+        if(argc>=4&&!mf&&wcscmp(argv[3],L"dshow")!=0){CoUninitialize();return 2;}
+        int result=1;
+        {
+            using namespace veyra::source;
+            const auto devices=CaptureCardSource::deviceDetails();
+            std::vector<size_t> matching;
+            for(size_t i=0;i<devices.size();++i)if(devices[i].name==argv[2])matching.push_back(i);
+            if(matching.size()!=1){wprintf(L"FAIL expected one device named %ls; found %zu\n",argv[2],matching.size());}
+            else{
+                const auto index=matching.front();CaptureFormatQueryInfo query;
+                const auto formats=mf?CaptureCardSource::mediaFoundationFormatsByPath(devices[index].path,&query):CaptureCardSource::formatsByPath(devices[index].path,&query);
+                const auto selected=std::find_if(formats.begin(),formats.end(),[&](const auto& f){return f.supported&&!f.interlaced&&f.width==2560&&f.height==1440&&f.fps>59.9&&f.fps<60.1&&f.pixel==(pixelMode?argv[4]:L"NV12");});
+                if(selected==formats.end())wprintf(L"FAIL 1440p60 %ls not found; query=0x%08lx\n",pixelMode?argv[4]:L"NV12",query.code);
+                else{
+                    const auto audios=CaptureCardSource::deviceDetails(true);
+                    std::vector<size_t> audioMatches;
+                    if(argc==5&&!pixelMode)for(size_t i=0;i<audios.size();++i)if(audios[i].wasapi&&audios[i].name==argv[4])audioMatches.push_back(i);
+                    if(argc==5&&!pixelMode&&audioMatches.size()!=1){wprintf(L"FAIL expected one WASAPI input named %ls; found %zu\n",argv[4],audioMatches.size());CoUninitialize();return 1;}
+                    const CaptureDevice* audio=argc==5&&!pixelMode?&audios[audioMatches.front()]:nullptr;
+                    SourceOpenDesc desc;
+                    desc.path=CaptureCardSource::makeCapturePath(unsigned(index),devices[index],selected->index,audio?audio->audioMode():kCaptureAudioDisabled,audio,0,60,selected->key);
+                    CaptureCardSource source;
+                    if(!source.configure(desc)){wprintf(L"FAIL configure: %ls\n",source.errorMessage().c_str());}
+                    else if((source.setAudioGain(0),!source.start()))wprintf(L"FAIL start: %ls\n",source.errorMessage().c_str());
+                    else{
+                        result=0;
+                        for(int pass=0;pass<2;++pass){
+                            std::this_thread::sleep_for(std::chrono::seconds(1));
+                            FILETIME creation{},exit{},kernel0{},user0{},kernel1{},user1{};
+                            const bool cpuAvailable=GetProcessTimes(GetCurrentProcess(),&creation,&exit,&kernel0,&user0)!=0;
+                            const auto before=source.metrics();const auto start=std::chrono::steady_clock::now();
+                            unsigned frames=0;double last=-1;bool monotonic=true;veyra::pipeline::FramePacket pkt{};const AVFrame* frame=nullptr;
+                            while(std::chrono::steady_clock::now()-start<std::chrono::seconds(5)){
+                                if(source.tryRead(pkt,&frame)==SourceReadStatus::Frame&&frame){const auto pts=pkt.pts.toDouble();monotonic&=last<0||pts>last;last=pts;++frames;}
+                                else std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                            }
+                            const auto after=source.metrics();const double seconds=std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count();
+                            const auto audioState=source.audioState();
+                            const bool cpuEnd=GetProcessTimes(GetCurrentProcess(),&creation,&exit,&kernel1,&user1)!=0;
+                            const auto ticks=[](FILETIME t){return (uint64_t(t.dwHighDateTime)<<32)|t.dwLowDateTime;};
+                            const double cpuPercent=cpuAvailable&&cpuEnd?double(ticks(kernel1)-ticks(kernel0)+ticks(user1)-ticks(user0))/1e7/seconds*100.0:-1.0;
+                            const double callback=(after.received-before.received)/seconds;
+                            const bool ok=frames/seconds>55&&monotonic&&callback>55&&callback<65;
+                            printf("%s backend=%s pass=%d seconds=%.3f callbackFps=%.3f reads=%u mailboxDrops=%llu processCpuOneCorePct=%.2f monotonic=%d\n",ok?"PASS":"FAIL",mf?"MF":"DirectShow",pass,seconds,callback,frames,static_cast<unsigned long long>(after.dropped-before.dropped),cpuPercent,monotonic?1:0);
+                            if(!ok)result=1;
+                            // No presenter reports a video clock in this source-only
+                            // test; output stays in prefill and `running` need not be true.
+                            if(audio){printf("%s audio ingress inputBlocks=%llu outputRunning=%d sampleRate=%u channels=%u (output/A-V sync not tested)\n",audioState.inputBlocks?"PASS":"FAIL",static_cast<unsigned long long>(audioState.inputBlocks),audioState.running?1:0,audioState.inputSampleRate,audioState.inputChannels);if(!audioState.inputBlocks)result=1;}
+                            if(pass==0&&!source.reconnect(0,0,0)){wprintf(L"FAIL MF reconnect: %ls\n",source.errorMessage().c_str());result=1;break;}
+                        }
+                    }
+                    source.close();
+                }
+            }
+        }
+        CoUninitialize();return result;
+    }
     if(argc==2&&wcscmp(argv[1],L"--deadline-wait")==0){
         // Regression test for the 2.2.3 "Pro Audio" busy-spin bug:
         // CaptureCardSource/ScreenCaptureSource use manual-reset arrival events.

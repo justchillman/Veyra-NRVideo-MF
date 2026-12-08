@@ -182,6 +182,9 @@ struct ColorDescription {
     // display policy, not a rewrite of the source transfer metadata. Keep
     // reference-display intent separate from desktop/console passthrough.
     bool preserveSdrCodeValues = false;
+    // Capture-only manual SDR decode: 0 auto, 1 sRGB, 2 BT.709, 3 BT.1886.
+    // Applied after frame metadata is resolved; never overrides PQ or HLG.
+    uint8_t captureSdrTransfer = 0;
     bool rangeAssumed = false;
     bool matrixAssumed = false;
     bool transferAssumed = false;

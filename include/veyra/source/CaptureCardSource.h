@@ -12,6 +12,9 @@
 #include <vector>
 #include "veyra/sink/CaptureAudioSession.h"
 #include "veyra/source/AudioInputRecovery.h"
+#ifdef VEYRA_CAPTURE_INGRESS_TEST_HOOKS
+#include "veyra/source/CaptureCodec.h"
+#endif
 namespace veyra::sink { class HdmiBitstreamOutput; }
 namespace veyra::source {
 constexpr int kCaptureAudioDisabled=-1;
@@ -71,6 +74,8 @@ public:
     static std::wstring makeCapturePath(unsigned videoIndex,const CaptureDevice& video,
         int format,int audioMode,const CaptureDevice* audio,unsigned colorOverride=0,double requestedFps=0,std::wstring_view formatKey={},unsigned audioChannels=0);
     static std::vector<CaptureFormat> formats(unsigned device);
+    static bool isMediaFoundationFormat(std::wstring_view key);
+    static std::vector<CaptureFormat> mediaFoundationFormatsByPath(std::wstring_view devicePath,CaptureFormatQueryInfo* query=nullptr);
     static std::vector<CaptureFormat> formatsByPath(std::wstring_view devicePath,CaptureFormatQueryInfo* query=nullptr,
         std::wstring_view preferredKey={},std::wstring_view requestedResolution={});
     // Explicit user action on the UI COM apartment; no Run or auto-routing.
@@ -127,6 +132,11 @@ public:
     // Null until configure(); the handle stays valid until close().
     HANDLE frameEvent()const;
     bool seek(const pipeline::Rational&)override{return false;}
+#ifdef VEYRA_CAPTURE_INGRESS_TEST_HOOKS
+    // Offline integration harness. This build-only API never opens a device.
+    bool configureMfCompressedForTest(CaptureCodec codec,unsigned width,unsigned height,std::span<const uint8_t> sequenceHeader,unsigned inputRange=0);
+    void injectMfCompressedForTest(std::span<const uint8_t> data,int64_t pts100ns,int64_t duration100ns,bool discontinuity);
+#endif
     void close()noexcept override;
 private:
     class DriverCall;
@@ -141,6 +151,7 @@ private:
     void setFailure(const wchar_t* stage, long code);
     void closeGraph(bool stopped = false) noexcept;
     bool configureDevice(const SourceOpenDesc&);
+    bool configureMfVideo(const SourceOpenDesc&);
     bool configureDeckLink(const SourceOpenDesc&);
     bool connectDirectShowAudio(const SourceOpenDesc&);
     // Starts AVerMedia's in-process audio graph; false means "use DirectShow".

@@ -1,5 +1,8 @@
 #include "veyra/source/CaptureFormatSelection.h"
 #include "veyra/source/CaptureFrameIntervals.h"
+#include "veyra/source/MfCaptureBuffer.h"
+#include "veyra/source/MfCaptureIdentity.h"
+#include "veyra/source/MfCaptureVideo.h"
 #include <array>
 #include <iostream>
 #include <vector>
@@ -26,6 +29,43 @@ int main(){
     using namespace veyra::source;
     int failures=0;
     auto check=[&](bool ok,const char* name){if(!ok){++failures;std::cerr<<"FAIL "<<name<<'\n';}};
+    using MfPixel=MfCaptureVideo::Pixel;
+    for(auto pixel:{MfPixel::Mjpeg,MfPixel::H264,MfPixel::H264Lower,MfPixel::X264,MfPixel::Avc1,
+                    MfPixel::Hevc,MfPixel::HevcLower,MfPixel::H265,MfPixel::Av1,MfPixel::Vp9})
+        check(MfCaptureVideo::compressed(pixel),"MF compressed subtype is classified separately from raw formats");
+    check(!MfCaptureVideo::compressed(MfPixel::Nv12)&&!MfCaptureVideo::compressed(MfPixel::P010),"MF native raw formats are not classified as compressed");
+    check(MfCaptureVideo::enabledCompressed(MfPixel::Mjpeg)&&MfCaptureVideo::enabledCompressed(MfPixel::H264)&&MfCaptureVideo::enabledCompressed(MfPixel::Hevc),"MF compressed modes covered by native-packet injection tests are enabled");
+    check(!MfCaptureVideo::enabledCompressed(MfPixel::Av1)&&!MfCaptureVideo::enabledCompressed(MfPixel::Avc1)&&!MfCaptureVideo::enabledCompressed(MfPixel::Vp9),"other MF compressed subtypes remain disabled");
+    check(sameMfDeviceInterface(L"@DEVICE:PNP:\\\\?\\usb#vid_1234#one\\GLOBAL",L"\\\\?\\USB#VID_1234#ONE"),"MF device link canonicalizes case and DirectShow wrapper");
+    check(!sameMfDeviceInterface(L"\\\\?\\usb#one",L"\\\\?\\usb#two"),"different device interfaces remain distinct");
+    check(!sameMfDeviceInterface(L"",L""),"empty device links never match");
+    const auto ds=L"\\\\?\\usb#vid_3707&pid_5046&mi_00#6&36ccc77&0&0000#{65e8773d-8f56-11d0-a3b9-00a0c9223196}\\global";
+    const auto mf=L"\\\\?\\usb#vid_3707&pid_5046&mi_00#6&36ccc77&0&0000#{e5323777-f976-4f5b-9b55-b94699c46e44}\\global";
+    const auto other=L"\\\\?\\usb#vid_3707&pid_5046&mi_02#6&36ccc77&0&0002#{e5323777-f976-4f5b-9b55-b94699c46e44}\\global";
+    MfIdentityMatches unique;unique.add(ds,mf,0);unique.add(ds,other,1);
+    check(unique.selected()==0,"MF maps DirectShow and MF interface classes only for the same full hardware instance");
+    MfIdentityMatches ambiguous;ambiguous.add(ds,mf,0);ambiguous.add(ds,mf,1);
+    check(!ambiguous.selected(),"multiple matching MF instances are never guessed");
+    MfIdentityMatches exact;exact.add(ds,mf,0);exact.add(ds,ds,1);
+    check(exact.selected()==1,"an exact interface takes precedence over a different interface class");
+    MfIdentityMatches duplicateExact;duplicateExact.add(ds,ds,0);duplicateExact.add(ds,ds,1);
+    check(!duplicateExact.selected(),"duplicate exact interfaces are ambiguous");
+    const auto otherUnit=L"\\\\?\\usb#vid_3707&pid_5046&mi_00#6&aaaaaaa&0&0000#{e5323777-f976-4f5b-9b55-b94699c46e44}\\global";
+    MfIdentityMatches wrongUnit;wrongUnit.add(ds,otherUnit,0);
+    check(!wrongUnit.selected(),"same model with another PnP instance is never selected");
+    check(mfHardwareInstance(L"@device:software:camera#{e5323777-f976-4f5b-9b55-b94699c46e44}").empty(),"non-hardware monikers do not use instance matching");
+    {
+        MfCaptureBufferView view;
+        check(mfCaptureBufferView(36,0,6,4,4,true,view)&&view.stride==6&&!view.bottomUp,"MF NV12 padded planes accepted");
+        check(!mfCaptureBufferView(35,0,6,4,4,true,view),"MF short NV12 plane rejected");
+        check(mfCaptureBufferView(48,0,6,4,4,true,view,2,true),"MF P210 full-height chroma accepted");
+        check(!mfCaptureBufferView(47,0,6,4,4,true,view,2,true),"MF short P210 chroma rejected");
+        check(mfCaptureBufferView(36,0,6,4,3,true,view,2,true),"MF P210 allows odd heights with full-height chroma");
+        check(!mfCaptureBufferView(48,0,5,4,4,true,view,2),"MF word and planar format stride alignment enforced");
+        check(mfCaptureBufferView(32,24,-8,8,4,false,view)&&view.bottomUp&&view.offset==0,"MF bottom-up RGB buffer normalized");
+        check(!mfCaptureBufferView(32,0,-8,8,4,false,view),"MF negative pitch rejects out-of-bounds scanline");
+        check(!mfCaptureBufferView(36,18,-6,4,4,true,view),"MF negative planar pitch rejected");
+    }
     std::array<CaptureFormat,3> formats{{{7,3840,2160,60,L"",L"4k60-p010"},{2,1920,1080,30,L"",L"1080p30-nv12"},{0,3840,2160,30,L"",L"4k30-p010"}}};
     check(selectCaptureFormat(formats,2,L"4k60-p010")==&formats[0],"stable key overrides stale index");
     check(!selectCaptureFormat(formats,2,L"missing"),"missing key never falls back to another format");

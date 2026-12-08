@@ -19,6 +19,8 @@
 #include "veyra/source/DirectShowFormatDiscovery.h"
 #include "veyra/source/CaptureCodec.h"
 #include "veyra/source/CaptureCompressedDecoder.h"
+#include "veyra/source/MfCaptureVideo.h"
+#include <mfapi.h>
 #include "veyra/source/AverMediaAudioSwitch.h"
 #include "veyra/source/AverMediaVendorAudio.h"
 #include "veyra/source/CaptureAudioDeliveryPolicy.h"
@@ -681,6 +683,7 @@ struct CaptureCardSource::Impl:ISampleGrabberCB {
     // One pending frame plus one reader-owned frame, never an IMediaSample
     // reference. Holding the producer's sole RGB32 sample starves its allocator.
     AVFrame* frame=nullptr;AVFrame* pendingFrame=nullptr;bool pending=false,callbackError=false,configured=false;
+    std::wstring mfCompressedError;
     // Native path only: the callback copies the driver sample into
     // stagingFrame WITHOUT holding the mailbox lock (a 4K NV12 copy is
     // 1-3 ms and used to block tryRead for its whole duration, sweep
@@ -769,7 +772,7 @@ struct CaptureCardSource::Impl:ISampleGrabberCB {
     // Decode worker: keeps the DirectShow callback cheap (payload copy only)
     // and lets the decode overlap with graph work. The worker owns workerFrame
     // and swaps it into the mailbox once a frame is ready.
-    struct CompressedSample{std::vector<uint8_t> payload;double time=0;Clock::time_point arrival;REFERENCE_TIME start=0,end=0;bool completeTime=false,bad=false,reset=false;uint64_t order=0;};
+    struct CompressedSample{std::vector<uint8_t> payload;double time=0;Clock::time_point arrival;REFERENCE_TIME start=0,end=0;bool completeTime=false,bad=false,reset=false;uint64_t order=0;int64_t exactPts=AV_NOPTS_VALUE;};
     std::deque<CompressedSample> compressedQueue;size_t compressedQueueLimit=3;
     // MJPEG is intra-only, so several decoders work on consecutive payloads at
     // once (mjpegLoop). One software decoder manages about 110 fps at 1440p;
@@ -853,16 +856,73 @@ struct CaptureCardSource::Impl:ISampleGrabberCB {
         return age;
     }
     long driverBuffers=0;
+    std::unique_ptr<MfCaptureVideo> mfVideo;
+    unsigned mfInterlaceMode=MFVideoInterlace_Unknown;
     bool externalTimeAnchored=false;double externalTimeOffset=0;
     int64_t pendingNativePts100ns=0;
-    void deliverExternal(const uint8_t* data,size_t bytes,double deviceSeconds,bool discontinuity,int64_t duration100ns=0,int64_t nativePts100ns=0){
+    void deliverMfCompressed(const uint8_t* data,size_t bytes,int64_t timestamp,int64_t duration,bool discontinuity){
+        if(!acceptingSamples()||!data||!bytes)return;
+        if(bytes>64u*1024u*1024u){
+            {std::lock_guard lock(mutex);mfCompressedError=L"Media Foundation compressed sample exceeds the 64 MiB safety limit. Choose another format or DirectShow.";callbackError=true;if(frameEvent)SetEvent(frameEvent);}
+            wake.notify_all();return;
+        }
+        const auto arrival=Clock::now();
+        const double time=double(timestamp)/1e7;
+        {
+            std::lock_guard lock(mutex);
+            const double arrivalDelta=received?std::chrono::duration<double>(arrival-latestArrival).count():0;
+            const bool validDuration=duration>0&&timestamp<=INT64_MAX-duration;
+            const bool driverBreak=codec==CaptureCodec::Mjpeg
+                ?captureMjpegDriverBreak(discontinuity,validDuration,received>0,time-lastCallbackTime,arrivalDelta,info.averageFps)
+                :driverDiscontinuity.observe(discontinuity,false,validDuration,received>0,time-lastCallbackTime,arrivalDelta,info.averageFps);
+            const bool clockBreak=received&&codec==CaptureCodec::Mjpeg&&captureClockBreak(lastCallbackTime,time,info.averageFps);
+            CompressedSample entry;entry.payload=takePayload();entry.payload.assign(data,data+bytes);
+            if(compressedQueue.size()>=compressedQueueLimit){
+                if(codec==CaptureCodec::Mjpeg){returnPayload(std::move(compressedQueue.front().payload));compressedQueue.pop_front();++compressedDropped;++dropped;}
+                else{
+                    compressedDropped+=compressedQueue.size();dropped+=compressedQueue.size();
+                    for(auto& queued:compressedQueue)returnPayload(std::move(queued.payload));
+                    compressedQueue.clear();entry.reset=true;entry.bad=true;
+                }
+            }
+            entry.time=time;entry.arrival=arrival;entry.start=timestamp;entry.end=validDuration?timestamp+duration:0;
+            entry.exactPts=timestamp;
+            entry.completeTime=validDuration;entry.order=++compressedOrder;entry.bad|=driverBreak||clockBreak;
+            entry.reset|=(driverBreak||clockBreak)&&codec!=CaptureCodec::Mjpeg;
+            compressedQueue.push_back(std::move(entry));
+            lastCallbackTime=time;if(!received)firstArrival=arrival;++received;latestArrival=arrival;
+            recentArrivals.push_back(arrival);
+            while(recentArrivals.size()>1&&(recentArrivals.size()>1024||arrival-recentArrivals.front()>std::chrono::seconds(2)))recentArrivals.pop_front();
+        }
+        decodeWake.notify_one();
+    }
+    void deliverExternal(const uint8_t* data,size_t bytes,double deviceSeconds,bool discontinuity,int64_t duration100ns=0,int64_t nativePts100ns=0,unsigned actualStride=0,int bottomUp=-1){
         if(!acceptingSamples())return;
         const auto arrival=Clock::now();
+        auto sampleLayout=layout;
+        if(actualStride&&actualStride!=layout.stride){
+            sampleLayout.stride=actualStride;
+            sampleLayout.sampleBytes=size_t(actualStride)*layout.height;
+            if(sampleLayout.planes>1){
+                sampleLayout.chromaStride=sampleLayout.planes==3?actualStride/2:actualStride;
+                sampleLayout.chromaOffset=sampleLayout.sampleBytes;
+                sampleLayout.secondChromaOffset=sampleLayout.chromaOffset+size_t(sampleLayout.chromaStride)*sampleLayout.chromaRows();
+                sampleLayout.sampleBytes+=size_t(sampleLayout.chromaStride)*sampleLayout.chromaRows()*(sampleLayout.planes==3?2u:1u);
+                if(sampleLayout.packing==CapturePacking::Yv12)std::swap(sampleLayout.chromaOffset,sampleLayout.secondChromaOffset);
+            }
+        }
+        if(bottomUp>=0)sampleLayout.bottomUp=bottomUp!=0;
         AVFrame* staged=nullptr;bool written=false,commitPicture=false;
         // A new picture's reference copy runs when this call returns, after the publish below.
-        struct CommitAfterPublish{Impl& p;const uint8_t* data;bool& owed;~CommitAfterPublish(){if(owed)commitCaptureSample(p.layout,data,p.pictureReference);}} commitLater{*this,data,commitPicture};
+        struct CommitAfterPublish{Impl& p;const CaptureMediaLayout& layout;const uint8_t* data;bool& owed;~CommitAfterPublish(){if(owed)commitCaptureSample(layout,data,p.pictureReference);}} commitLater{*this,sampleLayout,data,commitPicture};
         {std::lock_guard lock(mutex);if(stagingFrame&&!stagingBusy){stagingBusy=true;staged=stagingFrame;}}
-        if(staged)written=writeCaptureFrame(layout,data,bytes,*staged,verticalFlip.load(),pictureCompare.load(std::memory_order_relaxed)?&pictureReference:nullptr,&commitPicture);
+        if(staged)written=writeCaptureFrame(sampleLayout,data,bytes,*staged,verticalFlip.load(),pictureCompare.load(std::memory_order_relaxed)?&pictureReference:nullptr,&commitPicture);
+        if(written&&mfVideo){
+            staged->flags&=~(AV_FRAME_FLAG_INTERLACED|AV_FRAME_FLAG_TOP_FIELD_FIRST);
+            if(mfInterlaceMode==MFVideoInterlace_FieldInterleavedUpperFirst||mfInterlaceMode==MFVideoInterlace_FieldInterleavedLowerFirst)
+                staged->flags|=AV_FRAME_FLAG_INTERLACED;
+            if(mfInterlaceMode==MFVideoInterlace_FieldInterleavedUpperFirst)staged->flags|=AV_FRAME_FLAG_TOP_FIELD_FIRST;
+        }
         {
             std::lock_guard lock(mutex);
             if(staged)stagingBusy=false;
@@ -922,6 +982,49 @@ struct CaptureCardSource::Impl:ISampleGrabberCB {
     else ResetEvent(p.frameEvent);
     return p.frameEvent!=nullptr;
     }
+    bool prepareMfCompressed(const SourceOpenDesc& desc,CaptureCodec selected,std::span<const uint8_t> sequenceHeader,unsigned inputRange){
+        codec=selected;compressedPath=codec!=CaptureCodec::None;
+        if(!compressedPath)return false;
+        compressedDecoder.preserveCapturePrecision(true);
+        compressedDecoder.setCaptureInputRange(inputRange);
+        // CPU decode guarantees that the first output uses the P010 contract.
+        if(!compressedDecoder.open(codec,layout.width,layout.height,sequenceHeader.data(),sequenceHeader.size(),nullptr,nullptr))return false;
+        if(!allocateFrames(desc))return false;
+        compressedQueueLimit=3;
+        const unsigned cores=std::thread::hardware_concurrency();
+        mjpegParallel=codec==CaptureCodec::Mjpeg&&cores>=4&&GetEnvironmentVariableW(L"VEYRA_TEST_MJPEG_SINGLE",nullptr,0)==0;
+        compressedOrder=lastPublishedOrder=reorderDrops=0;
+        if(mjpegParallel){
+            const unsigned wanted=std::clamp(cores/4,2u,4u);
+            for(unsigned i=1;i<wanted;++i){
+                auto decoder=std::make_unique<CaptureCompressedDecoder>();
+                decoder->preserveCapturePrecision(true);
+                decoder->setCaptureInputRange(inputRange);
+                if(!decoder->open(codec,layout.width,layout.height,sequenceHeader.data(),sequenceHeader.size(),nullptr,nullptr))break;
+                extraDecoders.push_back(std::move(decoder));
+            }
+            compressedQueueLimit=std::max<size_t>(3u,1u+extraDecoders.size());
+            av_frame_free(&frame);av_frame_free(&pendingFrame);
+            for(size_t i=0;i<extraDecoders.size()+3;++i){
+                AVFrame* f=av_frame_alloc();if(!f)return false;
+                f->format=AV_PIX_FMT_P010;f->width=int(layout.width);f->height=int(layout.height);
+                if(av_frame_get_buffer(f,32)<0){av_frame_free(&f);return false;}
+                compressedFree.push_back(f);
+            }
+            decodeStop=false;decodeThread=std::thread([this]{mjpegLoop(compressedDecoder);});
+            for(auto& decoder:extraDecoders)extraDecodeThreads.emplace_back([this,raw=decoder.get()]{mjpegLoop(*raw);});
+            log::info("capture-decode",std::format("MF parallel MJPEG workers={} targets={} queue={}",1+extraDecoders.size(),compressedFree.size(),compressedQueueLimit));
+            return true;
+        }
+        for(int i=0;i<2;++i){
+            AVFrame* f=av_frame_alloc();if(!f)return false;
+            f->format=AV_PIX_FMT_P010;f->width=int(layout.width);f->height=int(layout.height);
+            if(av_frame_get_buffer(f,32)<0){av_frame_free(&f);return false;}
+            if(i==0)workerFrame=f;else compressedFree.push_back(f);
+        }
+        decodeStop=false;decodeThread=std::thread([this]{decodeLoop();});
+        return true;
+    }
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id,void** pp)override{if(!pp)return E_POINTER;*pp=nullptr;if(id==IID_IUnknown||id==__uuidof(ISampleGrabberCB)){*pp=static_cast<ISampleGrabberCB*>(this);AddRef();return S_OK;}return E_NOINTERFACE;}
     ULONG STDMETHODCALLTYPE AddRef()override{return ++refs;}ULONG STDMETHODCALLTYPE Release()override{return --refs;}
     // Decode worker loop: pop a compressed payload, decode it with our own
@@ -941,11 +1044,21 @@ struct CaptureCardSource::Impl:ISampleGrabberCB {
             pipeline::selectCaptureUploadTarget(*target);
             if(auto* upload=pipeline::captureUploadFrame(target))upload->contentPictureId=0;
             AVFrame* decodedFrame=nullptr;bool hardware=false;
-            const bool produced=decoder.decode(sample.payload.data(),sample.payload.size(),int64_t(sample.time*1e7),target,&decodedFrame,hardware)&&!hardware;
+            const bool produced=decoder.decode(sample.payload.data(),sample.payload.size(),sample.exactPts!=AV_NOPTS_VALUE?sample.exactPts:int64_t(sample.time*1e7),target,&decodedFrame,hardware)&&!hardware;
             {
                 std::lock_guard lock(mutex);
                 if(sample.payload.capacity())returnPayload(std::move(sample.payload));
-                if(!produced){++compressedErrors;compressedFree.push_back(target);continue;}
+                if(!produced){
+                    ++compressedErrors;compressedFree.push_back(target);
+                    const bool depthError=mfVideo&&decoder.lastError()=="capture source exceeds the supported 10-bit P010 precision";
+                    const bool startupError=mfVideo&&!compressedDecoded&&compressedErrors>=120;
+                    if(depthError||startupError){
+                        mfCompressedError=depthError?L"Media Foundation compressed source exceeds 10-bit precision. Choose another format or DirectShow."
+                            :L"Media Foundation could not decode the compressed stream; the source may not provide a compatible sequence header. Choose another format or DirectShow.";
+                        callbackError=true;if(frameEvent)SetEvent(frameEvent);wake.notify_all();
+                    }
+                    continue;
+                }
                 if(sample.order<=lastPublishedOrder){
                     // A newer picture is already in the mailbox.
                     ++reorderDrops;++compressedDropped;++dropped;compressedFree.push_back(target);continue;
@@ -955,6 +1068,7 @@ struct CaptureCardSource::Impl:ISampleGrabberCB {
                 pendingFrame=target;pendingIsHardware=false;
                 pendingDiscontinuity=(pending&&pendingDiscontinuity)||sample.bad;
                 pending=true;pendingTime=sample.time;pendingArrival=sample.arrival;pendingOrder=sample.order;
+                if(mfVideo)pendingNativePts100ns=sample.exactPts;
                 pendingDuration=captureDuration(sample.start,sample.end,sample.completeTime,nominalDuration100ns);
                 ++compressedDecoded;
                 if((compressedDecoded%600)==0)log::info("capture-decode",std::format("decoded={} errors={} queueDrops={} reorderDrops={} decodeMs={:.3f} convertMs={:.3f} workers={} backend={} (parallel MJPEG)",
@@ -984,7 +1098,7 @@ struct CaptureCardSource::Impl:ISampleGrabberCB {
             if(sample.reset){compressedDecoder.recoverAtKeyframe();metadata.clear();recoveryBoundary=true;}
             CompressedSample stamp;
             stamp.time=sample.time;stamp.arrival=sample.arrival;stamp.start=sample.start;stamp.end=sample.end;
-            stamp.completeTime=sample.completeTime;stamp.bad=sample.bad;stamp.order=sample.order;
+            stamp.completeTime=sample.completeTime;stamp.bad=sample.bad;stamp.order=sample.order;stamp.exactPts=sample.exactPts;
             if(!draining){metadata.push_back(stamp);if(metadata.size()>64)metadata.pop_front();}
             // Upload-backed target (single-thread MJPEG): choose upload memory or CPU fallback
             // before decoding so the decoder never overwrites a GPU-busy buffer or leaves
@@ -992,15 +1106,25 @@ struct CaptureCardSource::Impl:ISampleGrabberCB {
             pipeline::selectCaptureUploadTarget(*target);
             if(auto* upload=pipeline::captureUploadFrame(target))upload->contentPictureId=0;
             const bool produced=compressedDecoder.decode(draining?nullptr:sample.payload.data(),draining?0:sample.payload.size(),
-                int64_t(sample.time*1e7),target,&decodedFrame,hardware);
+                sample.exactPts!=AV_NOPTS_VALUE?sample.exactPts:int64_t(sample.time*1e7),target,&decodedFrame,hardware);
             if(!draining&&sample.payload.capacity()){std::lock_guard lock(mutex);returnPayload(std::move(sample.payload));}
             if(!produced){
                 draining=false;
                 // A decoder that needs more input before it can emit a frame is
                 // normal for the first payload; a real error is not.
+                const bool precisionFailure=mfVideo&&!compressedDecoder.waitingForInput()&&
+                    compressedDecoder.lastError()=="capture source exceeds the supported 10-bit P010 precision";
                 if(!compressedDecoder.waitingForInput())++compressedErrors;
-                std::lock_guard lock(mutex);
-                workerFrame=target; // no output consumed the frame
+                const bool startupDecodeFailure=mfVideo&&!compressedDecoded&&compressedErrors>=120;
+                {std::lock_guard lock(mutex);
+                    workerFrame=target; // no output consumed the frame
+                    if(precisionFailure||startupDecodeFailure){
+                        mfCompressedError=precisionFailure?L"Media Foundation compressed source exceeds 10-bit precision. Choose another format or DirectShow."
+                            :L"Media Foundation could not decode the compressed stream; the source may not provide a compatible sequence header. Choose another format or DirectShow.";
+                        callbackError=true;if(frameEvent)SetEvent(frameEvent);
+                    }
+                }
+                if(precisionFailure||startupDecodeFailure){wake.notify_all();return;}
                 continue;
             }
             draining=codec!=CaptureCodec::Mjpeg;
@@ -1010,7 +1134,7 @@ struct CaptureCardSource::Impl:ISampleGrabberCB {
                 recoveryBoundary=true;
                 std::lock_guard lock(mutex);workerFrame=target;++compressedErrors;++dropped;continue;
             }
-            const auto match=std::find_if(metadata.begin(),metadata.end(),[&](const auto& item){return int64_t(item.time*1e7)==decodedPts;});
+            const auto match=std::find_if(metadata.begin(),metadata.end(),[&](const auto& item){return (item.exactPts!=AV_NOPTS_VALUE?item.exactPts:int64_t(item.time*1e7))==decodedPts;});
             if(match!=metadata.end()){stamp=*match;metadata.erase(match);}
             else{
                 log::warn("capture-decode","discarding decoded frame without matching input metadata");
@@ -1037,7 +1161,11 @@ struct CaptureCardSource::Impl:ISampleGrabberCB {
                 pendingIsHardware=hardware;
                 pendingDiscontinuity=(pending&&pendingDiscontinuity)||stamp.bad||recoveryBoundary;
                 recoveryBoundary=false;
-                pending=true;pendingTime=stamp.time;pendingArrival=stamp.arrival;pendingOrder=stamp.order;
+                // Inter-frame codecs can emit B-frames in presentation order
+                // different from input packet order. MF publishes monotonically
+                // numbered decoded pictures while preserving the decoded PTS.
+                pending=true;pendingTime=stamp.time;pendingArrival=stamp.arrival;pendingOrder=mfVideo?compressedDecoded+1:stamp.order;
+                if(mfVideo)pendingNativePts100ns=stamp.exactPts;
                 pendingDuration=captureDuration(stamp.start,stamp.end,stamp.completeTime,nominalDuration100ns);
                 ++compressedDecoded;
                 if((compressedDecoded%600)==0)log::info("capture-decode",std::format("decoded={} errors={} queueDrops={} decodeMs={:.3f} convertMs={:.3f} backend={} (decode worker)",compressedDecoded,compressedErrors,compressedDropped,compressedDecoder.decodeMsAverage(),compressedDecoder.convertMsAverage(),compressedDecoder.backendName()));
@@ -1221,6 +1349,28 @@ struct CaptureCardSource::Impl:ISampleGrabberCB {
 CaptureCardSource::CaptureCardSource():p_(std::make_unique<Impl>()){}
 HANDLE CaptureCardSource::frameEvent()const{return p_->frameEvent;}
 CaptureCardSource::~CaptureCardSource(){close();if(p_->frameEvent){CloseHandle(p_->frameEvent);p_->frameEvent=nullptr;}}
+#ifdef VEYRA_CAPTURE_INGRESS_TEST_HOOKS
+bool CaptureCardSource::configureMfCompressedForTest(CaptureCodec codec,unsigned width,unsigned height,std::span<const uint8_t> header,unsigned inputRange){
+    close();clearFailure();
+    if(codec==CaptureCodec::None||inputRange>2||!width||!height||width%2||height%2||width>3840||height>2160)return false;
+    auto& p=*p_;p.layout={};p.layout.width=width;p.layout.height=height;p.layout.stride=p.layout.rowBytes=width*2;
+    p.layout.planes=2;p.layout.chromaStride=p.layout.chromaRowBytes=width*2;p.layout.chromaOffset=size_t(width)*2*height;
+    p.layout.sampleBytes=p.layout.chromaOffset+size_t(width)*height;p.layout.packing=CapturePacking::P010;p.layout.format=AV_PIX_FMT_P010;
+    p.layout.color.pixelFormat=pipeline::SourcePixelFormat::P010;p.layout.color.transfer=pipeline::TransferFunction::SRGB;
+    p.layout.color.matrix=pipeline::YuvMatrix::BT709;p.layout.color.primaries=pipeline::ColorPrimaries::BT709;
+    p.layout.color.range=pipeline::ColorRange::Limited;p.layout.color.preserveSdrCodeValues=true;
+    p.info={};p.info.kind=pipeline::SourceKind::CaptureCard;p.info.width=width;p.info.height=height;p.info.averageFps=30;
+    p.info.color=p.layout.color;p.info.videoDecodePath="media-foundation";p.nominalDuration100ns=333333;
+    SourceOpenDesc desc;
+    if(!p.prepareMfCompressed(desc,codec,header,inputRange)){close();return false;}
+    // Dummy owner marks the injected path as MF; no device is opened.
+    p.mfVideo=std::make_unique<MfCaptureVideo>();p.info.opened=p.configured=true;p.deliveryPaused=false;p.lastFrame=Impl::Clock::now();
+    return true;
+}
+void CaptureCardSource::injectMfCompressedForTest(std::span<const uint8_t> data,int64_t pts,int64_t duration,bool discontinuity){
+    p_->deliverMfCompressed(data.data(),data.size(),pts,duration,discontinuity);
+}
+#endif
 std::vector<CaptureDevice> CaptureCardSource::deviceDetails(bool audio,bool includePcmLayouts){
     std::vector<CaptureDevice> result;
     for(auto& moniker:monikers(audio)){
@@ -1668,6 +1818,102 @@ std::vector<CaptureFormat> CaptureCardSource::formats(unsigned device){
     ComPtr<IPin> pin;dshow::findCaptureVideoPin(f.Get(),pin);
     return enumerateFormats(c.Get(),isBlackmagicCaptureDevice(name),f.Get(),pin.Get());
 }
+namespace {
+constexpr std::wstring_view mfFormatPrefix = L"mf:";
+
+CaptureCodec mfCaptureCodec(MfCaptureVideo::Pixel pixel){
+    using Pixel=MfCaptureVideo::Pixel;
+    switch(pixel){
+    case Pixel::Mjpeg:return CaptureCodec::Mjpeg;
+    case Pixel::H264:case Pixel::H264Lower:case Pixel::X264:case Pixel::Avc1:return CaptureCodec::H264;
+    case Pixel::Hevc:case Pixel::HevcLower:case Pixel::H265:return CaptureCodec::Hevc;
+    case Pixel::Av1:return CaptureCodec::Av1;
+    case Pixel::Vp9:return CaptureCodec::Vp9;
+    default:return CaptureCodec::None;
+    }
+}
+
+const wchar_t* mfPixelName(MfCaptureVideo::Pixel pixel)
+{
+    using Pixel = MfCaptureVideo::Pixel;
+    switch (pixel) {
+    case Pixel::Nv12: return L"NV12 (MF native)";
+    case Pixel::Yuy2: return L"YUY2 (MF native)";
+    case Pixel::Uyvy: return L"UYVY (MF native)";
+    case Pixel::P010: return L"P010 (MF native)";
+    case Pixel::Rgb24: return L"RGB24 (MF native)";
+    case Pixel::Mjpeg: return L"MJPEG → P010 (software decode)";
+    case Pixel::Yvyu: return L"YVYU (MF native)";
+    case Pixel::Nv21: return L"NV21 (MF native)";
+    case Pixel::I420: return L"I420 (MF native)";
+    case Pixel::Yv12: return L"YV12 (MF native)";
+    case Pixel::P016: return L"P016 (MF native)";
+    case Pixel::Y210: return L"Y210 (MF native)";
+    case Pixel::P210: return L"P210 (MF native)";
+    case Pixel::Rgb32: return L"RGB32 (MF native)";
+    case Pixel::Rgb555: return L"RGB555 (MF native)";
+    case Pixel::Rgb565: return L"RGB565 (MF native)";
+    case Pixel::H264: return L"H.264 (software decode)";
+    case Pixel::Hevc: return L"HEVC (software decode)";
+    case Pixel::Av1: return L"AV1 (software decode)";
+    case Pixel::Vp9: return L"VP9 (software decode)";
+    case Pixel::Iyuv: return L"IYUV (MF native)";
+    case Pixel::Argb32: return L"ARGB32 (MF native)";
+    case Pixel::Hdyc: return L"HDYC (MF native)";
+    case Pixel::H264Lower: return L"h264 (software decode)";
+    case Pixel::X264: return L"X264 (software decode)";
+    case Pixel::Avc1: return L"avc1 (software decode)";
+    case Pixel::HevcLower: return L"hevc (software decode)";
+    case Pixel::H265: return L"H265 (software decode)";
+    default: return L"NV12 (legacy auto)";
+    }
+}
+
+std::wstring mfFormatKey(const MfCaptureVideo::Mode& mode)
+{
+    return std::format(L"{}{}:{}x{}@{}/{}:scan={}", mfFormatPrefix, int(mode.pixel), mode.width, mode.height,
+        mode.numerator, mode.denominator,mode.interlace);
+}
+
+CaptureFormat mfFormat(const MfCaptureVideo::Mode& mode)
+{
+    std::wstring pixel=mfPixelName(mode.pixel);
+    if(const auto end=pixel.find(L" (");end!=std::wstring::npos)pixel.resize(end);
+    if(mode.pixel==MfCaptureVideo::Pixel::Mjpeg)pixel=L"MJPEG";
+    return {.index = int(mode.pixel), .width = mode.width, .height = mode.height, .fps = mode.fps,
+        .label = std::format(L"{} × {} · {:.3f} fps · {}", mode.width, mode.height, mode.fps, mfPixelName(mode.pixel)),
+        .key = mfFormatKey(mode),
+        .tier = mode.pixel == MfCaptureVideo::Pixel::Mjpeg||mode.pixel == MfCaptureVideo::Pixel::H264||mode.pixel == MfCaptureVideo::Pixel::H264Lower||mode.pixel == MfCaptureVideo::Pixel::X264||mode.pixel == MfCaptureVideo::Pixel::Avc1||mode.pixel == MfCaptureVideo::Pixel::Hevc||mode.pixel == MfCaptureVideo::Pixel::HevcLower||mode.pixel == MfCaptureVideo::Pixel::H265||mode.pixel == MfCaptureVideo::Pixel::Av1||mode.pixel == MfCaptureVideo::Pixel::Vp9 ? int(CaptureFormatTier::Decoded) : int(CaptureFormatTier::Low),
+        .pixel = std::move(pixel),
+        .scan = mode.interlace==MFVideoInterlace_FieldInterleavedUpperFirst?L"隔行 · top first":mode.interlace==MFVideoInterlace_FieldInterleavedLowerFirst?L"隔行 · bottom first":L"逐行",
+        .interlaced = mode.interlace==MFVideoInterlace_FieldInterleavedUpperFirst||mode.interlace==MFVideoInterlace_FieldInterleavedLowerFirst,
+        .interval100ns = captureFrameInterval(mode.fps), .supported = !MfCaptureVideo::compressed(mode.pixel)||MfCaptureVideo::enabledCompressed(mode.pixel)};
+}
+}
+
+bool CaptureCardSource::isMediaFoundationFormat(std::wstring_view key)
+{
+    return key.starts_with(mfFormatPrefix) || key.starts_with(L"mf-nv12:");
+}
+
+std::vector<CaptureFormat> CaptureCardSource::mediaFoundationFormatsByPath(
+    std::wstring_view devicePath, CaptureFormatQueryInfo* query)
+{
+    std::vector<MfCaptureVideo::Mode> modes;
+    const HRESULT hr = MfCaptureVideo::listModes(devicePath, captureDeviceName(devicePath), modes);
+    if (query) {
+        *query = {};
+        query->advertised = modes.size();
+        if (FAILED(hr)) {
+            query->code = hr;
+            query->stage = L"Media Foundation";
+        }
+    }
+    std::vector<CaptureFormat> formats;
+    for (const auto& mode : modes){auto format=mfFormat(mode);format.index=int(formats.size());formats.push_back(std::move(format));}
+    return formats;
+}
+
 std::vector<CaptureFormat> CaptureCardSource::formatsByPath(std::wstring_view devicePath,CaptureFormatQueryInfo* query,
         std::wstring_view preferredKey,std::wstring_view requestedResolution){
     if(query)*query={};
@@ -1786,6 +2032,193 @@ sink::CaptureAudioState CaptureCardSource::audioState()const{
 }
 bool CaptureCardSource::open(const SourceOpenDesc& desc){return configure(desc)&&start();}
 bool CaptureCardSource::compressedVideo()const{return p_->compressedPath;}
+bool CaptureCardSource::configureMfVideo(const SourceOpenDesc& desc)
+{
+    auto& p = *p_;
+    CaptureSelection selection;
+    if (!parseCapturePath(desc.path, selection) || !selection.stable) {
+        error_ = L"Media Foundation: select the device and capture mode again.";
+        return false;
+    }
+    std::vector<MfCaptureVideo::Mode> modes;
+    const HRESULT queryHr = MfCaptureVideo::listModes(selection.videoPath, captureDeviceName(selection.videoPath), modes);
+    std::vector<CaptureFormat> available;
+    for (const auto& candidate : modes){auto format=mfFormat(candidate);format.index=int(available.size());available.push_back(std::move(format));}
+    const auto* selected = selectCaptureFormat(available, -1, selection.formatKey);
+    const auto mode = selected ? std::ranges::find_if(modes, [&](const MfCaptureVideo::Mode& candidate) {
+        return mfFormatKey(candidate) == selected->key;
+    }) : modes.end();
+    if (FAILED(queryHr) || mode == modes.end()) {
+        error_ = L"Media Foundation cannot find the selected capture mode. Select another mode or choose DirectShow.";
+        return false;
+    }
+    if(MfCaptureVideo::compressed(mode->pixel)&&!MfCaptureVideo::enabledCompressed(mode->pixel)){
+        error_=L"This Media Foundation compressed subtype is not yet supported. Choose a supported format or DirectShow.";
+        return false;
+    }
+    const double fps = mode->fps;
+    if(selection.requestedFps>0&&!captureFrameRateMatches(selection.requestedFps,captureFrameInterval(fps))){
+        error_=L"The requested capture rate does not match this Media Foundation mode. Select a matching rate or DirectShow.";
+        return false;
+    }
+    auto video = std::make_unique<MfCaptureVideo>();
+    MfCaptureVideo::Format actual{};
+    const HRESULT hr = video->configure(selection.videoPath, captureDeviceName(selection.videoPath),
+        *mode, actual);
+    if (FAILED(hr)) {
+        error_ = std::format(L"Media Foundation could not negotiate {} x {} at {:.3f} FPS {} (0x{:08X}).",
+            mode->width, mode->height, fps, mfPixelName(mode->pixel), uint32_t(hr));
+        error_ += L" Select another mode or choose DirectShow.";
+        log::warn("capture-mf", narrowForLog(error_));
+        return false;
+    }
+
+    auto& layout = p.layout;
+    layout = {};
+    layout.width = mode->width;
+    layout.height = mode->height;
+    using Pixel = MfCaptureVideo::Pixel;
+    switch (actual.outputPixel) {
+    case Pixel::Nv12: layout.packing=CapturePacking::Nv12;layout.format=AV_PIX_FMT_NV12;layout.planes=2;break;
+    case Pixel::Yuy2: layout.packing=CapturePacking::Yuy2;layout.format=AV_PIX_FMT_YUYV422;break;
+    case Pixel::Uyvy: layout.packing=CapturePacking::Uyvy;layout.format=AV_PIX_FMT_UYVY422;break;
+    case Pixel::P010: layout.packing=CapturePacking::P010;layout.format=AV_PIX_FMT_P010;layout.planes=2;break;
+    case Pixel::Rgb24: layout.packing=CapturePacking::Bgr24;layout.format=AV_PIX_FMT_BGR24;break;
+    case Pixel::Yvyu: layout.packing=CapturePacking::Yvyu;layout.format=AV_PIX_FMT_YVYU422;break;
+    case Pixel::Nv21: layout.packing=CapturePacking::Nv21;layout.format=AV_PIX_FMT_NV12;layout.planes=2;break;
+    case Pixel::I420: layout.packing=CapturePacking::I420;layout.format=AV_PIX_FMT_YUV420P;layout.planes=3;break;
+    case Pixel::Yv12: layout.packing=CapturePacking::Yv12;layout.format=AV_PIX_FMT_YUV420P;layout.planes=3;break;
+    case Pixel::P016: layout.packing=CapturePacking::P016;layout.format=AV_PIX_FMT_P016;layout.planes=2;break;
+    case Pixel::Y210: layout.packing=CapturePacking::Y210;layout.format=AV_PIX_FMT_Y210LE;break;
+    case Pixel::P210: layout.packing=CapturePacking::P210;layout.format=AV_PIX_FMT_P210LE;layout.planes=2;break;
+    case Pixel::Rgb32: layout.packing=CapturePacking::Bgr32;layout.format=AV_PIX_FMT_BGR0;break;
+    case Pixel::Rgb555: layout.packing=CapturePacking::Rgb555;layout.format=AV_PIX_FMT_RGB555LE;break;
+    case Pixel::Rgb565: layout.packing=CapturePacking::Rgb565;layout.format=AV_PIX_FMT_RGB565LE;break;
+    case Pixel::Iyuv: layout.packing=CapturePacking::I420;layout.format=AV_PIX_FMT_YUV420P;layout.planes=3;break;
+    case Pixel::Argb32: layout.packing=CapturePacking::Bgra32;layout.format=AV_PIX_FMT_BGR0;break;
+    case Pixel::Hdyc: layout.packing=CapturePacking::Uyvy;layout.format=AV_PIX_FMT_UYVY422;break;
+    case Pixel::Mjpeg:case Pixel::H264:case Pixel::H264Lower:case Pixel::X264:case Pixel::Avc1:
+    case Pixel::Hevc:case Pixel::HevcLower:case Pixel::H265:case Pixel::Av1:case Pixel::Vp9:
+        layout.packing=CapturePacking::P010;layout.format=AV_PIX_FMT_P010;layout.planes=2;break;
+    default: error_ = L"Media Foundation returned an unsupported pixel format.";return false;
+    }
+    layout.rowBytes = layout.width * (actual.outputPixel==Pixel::Rgb32||actual.outputPixel==Pixel::Argb32||actual.outputPixel==Pixel::Y210?4u:actual.outputPixel==Pixel::Rgb24?3u:
+        actual.outputPixel==Pixel::Nv12||actual.outputPixel==Pixel::Nv21||actual.outputPixel==Pixel::I420||actual.outputPixel==Pixel::Iyuv||actual.outputPixel==Pixel::Yv12?1u:2u);
+    layout.stride = layout.rowBytes;
+    layout.sampleBytes = size_t(layout.stride) * layout.height;
+    if (layout.planes > 1) {
+        layout.chromaStride = layout.planes==3?layout.stride/2:layout.stride;
+        layout.chromaRowBytes = layout.planes==3?layout.width/2:layout.rowBytes;
+        layout.chromaOffset = layout.sampleBytes;
+        layout.secondChromaOffset=layout.chromaOffset+size_t(layout.chromaStride)*layout.chromaRows();
+        layout.sampleBytes += size_t(layout.chromaStride)*layout.chromaRows()*(layout.planes==3?2u:1u);
+        if(layout.packing==CapturePacking::Yv12)std::swap(layout.chromaOffset,layout.secondChromaOffset);
+    }
+    const double nominalFps = double(actual.rateNumerator) / actual.rateDenominator;
+    layout.duration = captureFrameInterval(nominalFps);
+
+    AVFrame metadata{};
+    metadata.width = int(layout.width);
+    metadata.height = int(layout.height);
+    metadata.format = layout.format;
+    metadata.colorspace = AVCOL_SPC_UNSPECIFIED;
+    metadata.color_primaries = AVCOL_PRI_UNSPECIFIED;
+    metadata.color_trc = AVCOL_TRC_UNSPECIFIED;
+    if (actual.nominalRange == MFNominalRange_0_255) metadata.color_range = AVCOL_RANGE_JPEG;
+    if (actual.nominalRange == MFNominalRange_16_235) metadata.color_range = AVCOL_RANGE_MPEG;
+    if (actual.matrix == MFVideoTransferMatrix_BT709) metadata.colorspace = AVCOL_SPC_BT709;
+    if (actual.matrix == MFVideoTransferMatrix_BT601) metadata.colorspace = AVCOL_SPC_SMPTE170M;
+    if (actual.matrix == MFVideoTransferMatrix_BT2020_10 || actual.matrix == MFVideoTransferMatrix_BT2020_12)
+        metadata.colorspace = AVCOL_SPC_BT2020_NCL;
+    if (actual.primaries == MFVideoPrimaries_BT709) metadata.color_primaries = AVCOL_PRI_BT709;
+    if (actual.primaries == MFVideoPrimaries_BT2020) metadata.color_primaries = AVCOL_PRI_BT2020;
+    if (actual.transfer == MFVideoTransFunc_709) metadata.color_trc = AVCOL_TRC_BT709;
+    if (actual.transfer == MFVideoTransFunc_sRGB) metadata.color_trc = AVCOL_TRC_IEC61966_2_1;
+    if (actual.transfer == MFVideoTransFunc_2084) metadata.color_trc = AVCOL_TRC_SMPTE2084;
+    if (actual.transfer == MFVideoTransFunc_HLG) metadata.color_trc = AVCOL_TRC_ARIB_STD_B67;
+    layout.color = pipeline::resolveFrameColor(metadata);
+    if(actual.sourcePixel==Pixel::Hdyc&&metadata.colorspace==AVCOL_SPC_UNSPECIFIED){
+        layout.color.matrix=pipeline::YuvMatrix::BT709;layout.color.matrixAssumed=false;
+        layout.color.primaries=pipeline::ColorPrimaries::BT709;layout.color.primariesAssumed=false;
+    }
+    // Match the existing DirectShow SDR default: preserve code values through
+    // the sRGB working round trip even when the driver reports BT.709.
+    layout.color.preserveSdrCodeValues = true;
+    layout.color.reconstructChroma = layout.planes == 2;
+    applyCaptureColorOverride(layout.color, selection.colorOverride);
+    if(layout.color.isHdrPath()&&!captureUses16BitWords(layout.packing)){
+        error_=L"Media Foundation HDR requires a supported 10-bit or 16-bit format. Choose another mode or DirectShow.";
+        return false;
+    }
+    if(layout.color.isHdrPath()&&layout.color.matrixAssumed)layout.color.matrix=pipeline::YuvMatrix::BT2020NCL;
+    if(layout.color.isHdrPath()&&layout.color.primariesAssumed)layout.color.primaries=pipeline::ColorPrimaries::BT2020;
+
+    p.info = {};
+    p.info.kind = pipeline::SourceKind::CaptureCard;
+    p.info.width = layout.width;
+    p.info.height = layout.height;
+    p.info.displayAspect = double(layout.width) / layout.height;
+    p.info.duration = pipeline::Rational::unknown();
+    p.info.color = layout.color;
+    p.info.averageFps = nominalFps;
+    p.info.nominalRateNum = int(actual.rateNumerator);
+    p.info.nominalRateDen = int(actual.rateDenominator);
+    p.info.timestampQuantum = 1e-7;
+    p.info.videoDecodePath = "media-foundation";
+    p.info.videoPixelFormatName = narrowForLog(mfPixelName(actual.sourcePixel));
+    p.nominalDuration100ns = layout.duration;
+    p.externalTimeAnchored = false;
+    const auto mfCodec=mfCaptureCodec(actual.sourcePixel);
+    if(mfCodec!=CaptureCodec::None){
+        p.compressedRangeOverride=captureColorOverride(0,0,captureSdrTransfer(selection.colorOverride));
+        if(!p.prepareMfCompressed(desc,mfCodec,actual.sequenceHeader,captureColorRange(selection.colorOverride))){
+            error_=L"Cannot initialize the selected Media Foundation compressed decoder. Choose DirectShow or a native raw format.";
+            return false;
+        }
+    }else if (!p.allocateFrames(desc)) {
+        error_ = L"Media Foundation: could not allocate capture buffers.";
+        return false;
+    }
+    if (captureAudioIsWasapi(selection.audio)) {
+        p.wasapi = std::make_unique<WasapiAudioInput>();
+        if (!p.wasapi->configure(selection.audioPath, selection.audio == kCaptureAudioVirtualSpeaker)) {
+            p.wasapi.reset();
+            p.audioError = L"WASAPI endpoint unavailable; video continues.";
+        }
+    } else if (selection.audio != kCaptureAudioDisabled) {
+        // Keep the existing DirectShow audio implementation in a separate
+        // audio-only graph. Some drivers cannot open the same physical device
+        // concurrently via MF and DirectShow; report that failure explicitly.
+        HRESULT audioHr=CoCreateInstance(CLSID_FilterGraph,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&p.graph));
+        if(SUCCEEDED(audioHr))audioHr=CoCreateInstance(CLSID_CaptureGraphBuilder2,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&p.builder));
+        if(SUCCEEDED(audioHr))audioHr=p.builder->SetFiltergraph(p.graph.Get());
+        if(SUCCEEDED(audioHr)&&captureAudioIsEmbedded(selection.audio)){
+            if(!bindPath(selection.videoPath,false,p.device,&audioHr))audioHr=E_FAIL;
+            if(SUCCEEDED(audioHr))audioHr=p.graph->AddFilter(p.device.Get(),L"Capture audio device");
+        }
+        if(SUCCEEDED(audioHr)&&!connectDirectShowAudio(desc))audioHr=E_FAIL;
+        if(SUCCEEDED(audioHr))audioHr=p.graph.As(&p.control);
+        if(FAILED(audioHr)){
+            error_=std::format(L"Media Foundation could not open the selected DirectShow audio input (0x{:08X}). Choose a separate WASAPI input or DirectShow video.",uint32_t(audioHr));
+            return false;
+        }
+    }
+    p.mfVideo = std::move(video);
+    p.mfInterlaceMode = mode->interlace;
+    p.configured = true;
+    reconnectDesc_ = desc;
+    reconnectFormat_ = selection.formatKey;
+    reconnectInfo_ = p.info;
+    log::info("capture-mf", std::format(
+        "negotiated {}x{} @ {}/{} source={} output={}; range={} matrix={} primaries={} transfer={}; timing starts at MF sample delivery{}",
+        layout.width, layout.height, actual.rateNumerator, actual.rateDenominator,
+        narrowForLog(mfPixelName(actual.sourcePixel)),
+        narrowForLog(mfPixelName(actual.outputPixel)),
+        actual.nominalRange, actual.matrix, actual.primaries, actual.transfer,
+        mfCodec != CaptureCodec::None ? " before application decode" : " after any MF conversion"));
+    return true;
+}
+
 bool CaptureCardSource::configureDeckLink(const SourceOpenDesc& desc){
     auto& p=*p_;CaptureSelection selection;if(!parseCapturePath(desc.path,selection))return false;
     const auto formats=formatsByPath(selection.videoPath);
@@ -1881,6 +2314,10 @@ bool CaptureCardSource::configureDevice(const SourceOpenDesc& desc) {
             return false;
         }
         p.deviceLease = lease;
+    }
+    if(isMediaFoundationFormat(selection.formatKey)){
+        p.interfaceMonitor.watch(devicePath);
+        return configureMfVideo(desc);
     }
     if(selection.stable&&decklink::isPath(selection.videoPath))return configureDeckLink(desc);
     p.interfaceMonitor.watch(devicePath);
@@ -2141,7 +2578,7 @@ bool CaptureCardSource::configureDevice(const SourceOpenDesc& desc) {
     if(chosen&&(p.info.width!=chosen->width||p.info.height!=chosen->height)){
         error_=L"采集卡返回的分辨率与所选格式不符，请重新选择采集格式。";return false;
     }
-    if(!compressedPath&&!colorOverride&&wordPacking&&p.info.color.transferAssumed)
+    if(!compressedPath&&!captureColorSpace(colorOverride)&&wordPacking&&p.info.color.transferAssumed)
         log::warn("capture-color","No explicit HDR transfer from driver; bit depth does not identify HDR. Keeping SDR fallback; manual PQ/HLG remains available.");
     if(p.info.color.isHdrPath())log::info("capture-color",std::format("HDR input transfer={} matrix={} assumed={} primaries={} assumed={}",int(p.info.color.transfer),int(p.info.color.matrix),p.info.color.matrixAssumed,int(p.info.color.primaries),p.info.color.primariesAssumed));
     p.nominalDuration100ns=p.layout.duration;
@@ -2762,7 +3199,7 @@ if(surroundPins.empty()&&audioTypes.empty()&&(!allowBitstream||bitstreamTypes.em
     return connectedAudio;
 }
 bool CaptureCardSource::start(){
-    auto& p=*p_;if(p.info.opened)return true;if(!p.configured||(!p.control&&!p.decklink))return false;
+    auto& p=*p_;if(p.info.opened)return true;if(!p.configured||(!p.control&&!p.decklink&&!p.mfVideo))return false;
     if(p.cancelled&&p.cancelled->load())return false;
     DriverCall driver(*this, CaptureDriverStage::Run);
     p.deliveryPaused=false;
@@ -2773,6 +3210,30 @@ bool CaptureCardSource::start(){
     // Never poll DirectShow PCM recovery when no DirectShow PCM session was
     // established (e.g. initial audio bind failed or HDMI bitstream passthrough).
     if(!p.audioSession)p.audioRecovery.disable();
+    if(p.mfVideo){
+        p.lastFrame=Impl::Clock::now();
+        if(p.control){
+            const HRESULT audioHr=p.control->Run();
+            if(FAILED(audioHr)){
+                error_=std::format(L"Media Foundation's separate audio graph could not start (0x{:08X}). Choose WASAPI audio or DirectShow video.",uint32_t(audioHr));
+                return false;
+            }
+        }
+        const HRESULT hr=p.mfVideo->start(
+            [&p](const uint8_t* data,size_t bytes,unsigned stride,bool bottomUp,int64_t time,int64_t duration,bool discontinuity){
+                if(p.compressedPath)p.deliverMfCompressed(data,bytes,time,duration,discontinuity);
+                else p.deliverExternal(data,bytes,double(time)/1e7,discontinuity,duration,time,stride,bottomUp?1:0);
+            },[&p](HRESULT failure){
+                {std::lock_guard lock(p.mutex);p.callbackError=true;}
+                p.wake.notify_all();
+                if(p.frameEvent)SetEvent(p.frameEvent);
+                log::warn("capture-mf",std::format("Source Reader stopped hr=0x{:08X}",uint32_t(failure)));
+            });
+        p.info.opened=SUCCEEDED(hr);
+        if(!p.info.opened){error_=std::format(L"Media Foundation could not start capture (0x{:08X}). Choose DirectShow or retry.",uint32_t(hr));return false;}
+        if(p.wasapi&&!p.wasapi->start())p.audioError=L"WASAPI audio could not start; video continues.";
+        return true;
+    }
     if(p.decklink){
         if(p.control){const HRESULT hr=p.control->Run();log::info("decklink-audio",std::format("Run separate audio hr=0x{:08X}",uint32_t(hr)));}
         p.info.opened=p.decklink->start([&p](const decklink::Frame& frame){p.deliverExternal(frame.data,frame.bytes,double(frame.pts100ns)/1e7,false,frame.duration100ns,frame.pts100ns);},
@@ -3044,6 +3505,7 @@ bool CaptureCardSource::reconnect(float gain,unsigned syncMode,int offsetMs){
         }
     }
     p_->pauseDelivery();
+    if(p_->mfVideo)p_->mfVideo->stop();
     // Stop callbacks before carrying counters into the next device session.
     // Never hold the mailbox lock while DirectShow Stop waits for a callback.
     if (p_->decklink || p_->magewell || p_->control) {
@@ -3068,7 +3530,9 @@ bool CaptureCardSource::reconnect(float gain,unsigned syncMode,int offsetMs){
     bool hasFormats = false;
     {
         DriverCall driver(*this, CaptureDriverStage::Enumerate);
-        const auto formats = formatsByPath(selection.videoPath, &query, key);
+        const auto formats = isMediaFoundationFormat(key)
+            ? mediaFoundationFormatsByPath(selection.videoPath, &query)
+            : formatsByPath(selection.videoPath, &query, key);
         hasFormats = !formats.empty();
         for (const auto& candidate : formats) {
             if (candidate.key == key) { format = candidate.index; break; }
@@ -3086,7 +3550,8 @@ bool CaptureCardSource::reconnect(float gain,unsigned syncMode,int offsetMs){
     if(ok&&!decklink::isPath(selection.videoPath)){const auto& current=p_->info;
         ok=current.width==expected.width&&current.height==expected.height&&captureFrameRateMatches(expected.averageFps,p_->layout.duration)&&current.color.pixelFormat==expected.color.pixelFormat&&
            current.color.transfer==expected.color.transfer&&current.color.matrix==expected.color.matrix&&current.color.primaries==expected.color.primaries&&
-           current.color.range==expected.color.range&&current.color.displayReferred709==expected.color.displayReferred709&&current.color.preserveSdrCodeValues==expected.color.preserveSdrCodeValues;
+           current.color.range==expected.color.range&&current.color.displayReferred709==expected.color.displayReferred709&&current.color.preserveSdrCodeValues==expected.color.preserveSdrCodeValues&&
+           current.color.captureSdrTransfer==expected.color.captureSdrTransfer;
         if(!ok){
             log::warn("capture-reconnect","Negotiated input contract changed; explicit reselection required");
             setFailure(L"DirectShow negotiated layout",VFW_E_INVALIDMEDIATYPE);
@@ -3171,7 +3636,7 @@ SourceReadStatus CaptureCardSource::readWithWait(pipeline::FramePacket& packet,c
     double time=0;int64_t nativeTime100ns=0;uint32_t flags=0;uint64_t sequence=0;pipeline::Rational duration;AVFrame* delivered=nullptr;AVFrame* expiredHardware=nullptr;bool feedDecode=false;
     {
         std::unique_lock lock(p.mutex);if(milliseconds)p.wake.wait_for(lock,std::chrono::milliseconds(milliseconds),[&]{return p.pending||p.callbackError||p.driverCadenceLost;});
-        if(p.callbackError)return SourceReadStatus::Error;
+        if(p.callbackError){if(!p.mfCompressedError.empty())error_=p.mfCompressedError;return SourceReadStatus::Error;}
         if(p.driverCadenceLost){
             p.driverCadenceLost=false;
             const auto now=Impl::Clock::now();
@@ -3229,7 +3694,7 @@ SourceReadStatus CaptureCardSource::readWithWait(pipeline::FramePacket& packet,c
         colorInfo=resolveCompressedCaptureColor(*delivered,p.layout.color,p.compressedRangeOverride);
         if(delivered->format==AV_PIX_FMT_D3D12&&colorInfo.pixelFormat==pipeline::SourcePixelFormat::Unknown)colorInfo.pixelFormat=pipeline::SourcePixelFormat::NV12;
     }
-    delivered->pts=p.decklink?nativeTime100ns:static_cast<int64_t>(time*10000000);delivered->duration=duration.isUnknown()?0:duration.to100ns();delivered->time_base={1,10000000};packet={};packet.pts={delivered->pts,10000000};packet.duration=duration;packet.colorInfo=colorInfo;packet.sourceKind=pipeline::SourceKind::CaptureCard;packet.sequence=sequence;packet.flags=flags;packet.sourceEpoch=1;
+    delivered->pts=(p.decklink||(p.mfVideo&&p.compressedPath))?nativeTime100ns:static_cast<int64_t>(time*10000000);delivered->duration=duration.isUnknown()?0:duration.to100ns();delivered->time_base={1,10000000};packet={};packet.pts={delivered->pts,10000000};packet.duration=duration;packet.colorInfo=colorInfo;packet.sourceKind=pipeline::SourceKind::CaptureCard;packet.sequence=sequence;packet.flags=flags;packet.sourceEpoch=1;
     packet.sequence+=receivedOffset_;packet.sourceEpoch=epoch_;
     packet.arrivalHost100ns=std::chrono::duration_cast<std::chrono::nanoseconds>(p.readArrival.time_since_epoch()).count()/100;
     if(log::verboseFrameLogs())log::info("capture-read-sample",std::format("source={} arrival={} read={} width={} height={} format={}",packet.sequence,packet.arrivalHost100ns,std::chrono::duration_cast<std::chrono::nanoseconds>(Impl::Clock::now().time_since_epoch()).count()/100,delivered->width,delivered->height,delivered->format));
@@ -3240,6 +3705,7 @@ void CaptureCardSource::close()noexcept{closeGraph();}
 void CaptureCardSource::closeGraph(bool stopped)noexcept{
     auto& p=*p_;
     p.pauseDelivery();
+    if(p.mfVideo)p.mfVideo->stop();
     // Native stop detaches and joins callbacks before freeing mailbox/audio.
     if (!stopped && (p.decklink || p.magewell || p.control)) {
         DriverCall driver(*this, CaptureDriverStage::Stop);
@@ -3257,6 +3723,8 @@ void CaptureCardSource::closeGraph(bool stopped)noexcept{
         log::info("capture-session",std::format("end received={} delivered={} dropped={} lastFrameAgeMs={:.2f}",
                                                 p.received,p.sequence,p.dropped,lastFrameAge));
     }
+    p.mfVideo.reset();
+    p.mfInterlaceMode=MFVideoInterlace_Unknown;
     p.decklink.reset();
     p.magewell.reset();
     if(p.grab){const HRESULT hr=p.grab->SetCallback(nullptr,0);if(FAILED(hr))log::error("capture-close",std::format("detach callback hr=0x{:08X}",uint32_t(hr)));}
@@ -3279,9 +3747,11 @@ void CaptureCardSource::closeGraph(bool stopped)noexcept{
     av_frame_free(&p.frame);av_frame_free(&p.pendingFrame);av_frame_free(&p.stagingFrame);p.stagingBusy=false;
     if(p.pendingHardware)av_frame_free(&p.pendingHardware);if(p.hardwareRead)av_frame_free(&p.hardwareRead);
     p.compressedDecoder.close();
+    p.compressedDecoder.preserveCapturePrecision(false);
+    p.compressedDecoder.setCaptureInputRange(0);
     if(p.decodeDevice){p.decodeDevice->Release();p.decodeDevice=nullptr;}if(p.decodeQueue){p.decodeQueue->Release();p.decodeQueue=nullptr;}
     p.pendingIsHardware=false;p.compressedPath=false;p.codec=CaptureCodec::None;p.compressedDecoded=p.compressedErrors=0;
-    p.info={};
+    p.info={};p.mfCompressedError.clear();
     p.sequence=p.received=p.dropped=p.lastDrop=p.pendingSequence=p.retainedRepeats=0;p.pending=p.pendingRetained=p.callbackError=p.configured=p.forceDiscontinuity=false;p.lastPts=p.readAgeMs=0;
     p.recentArrivals.clear();
     p.signalProbeEnabled=false;p.signalProbe={};p.nextSignalProbe={};

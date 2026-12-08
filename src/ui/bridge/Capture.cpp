@@ -54,6 +54,9 @@ void QmlPlayerBridge::setCaptureDeviceId(const QString& value) {
     impl_->captureResolutionChoice.clear();impl_->captureRateChoice.clear();
     impl_->captureRequestedResolution.clear();
     impl_->captureFormatKey=impl_->captureDevice==impl_->capturePrefs.videoPath?impl_->capturePrefs.formatKey:std::wstring{};
+    impl_->captureMediaFoundation=!source::decklink::isPath(impl_->captureDevice)&&
+        (impl_->captureDevice==impl_->capturePrefs.videoPath&&impl_->capturePrefs.backendSet?impl_->capturePrefs.mediaFoundation:
+         impl_->captureFormatKey.empty()||source::CaptureCardSource::isMediaFoundationFormat(impl_->captureFormatKey));
     impl_->captureDriverFormatKey.clear();
     // Keep the saved choice, including explicitly disabled audio.
     impl_->captureColor = impl_->capturePrefs.colorForDevice(impl_->captureDevice);
@@ -71,6 +74,24 @@ void QmlPlayerBridge::setCaptureDeviceId(const QString& value) {
     }
     if(!impl_->persistCaptureSelection())emit notice(tr("采集设置保存失败，请检查配置目录是否可写"),true);
     if (!impl_->captureDevice.empty()) queryCapture(1, impl_->captureDevice);
+    emit captureChanged();
+}
+bool QmlPlayerBridge::captureMediaFoundation() const { return impl_->captureMediaFoundation; }
+void QmlPlayerBridge::setCaptureMediaFoundation(bool enabled) {
+    auto& i=*impl_;
+    if(enabled==i.captureMediaFoundation||captureQueryBusy()||i.captureDevice.empty()||source::decklink::isPath(i.captureDevice))return;
+    const auto device=utf8Of(i.captureDevice);
+    if(i.prefs.value("captureBackendDevice").toString()!=device){
+        i.prefs["captureBackendDevice"]=device;
+        i.prefs.remove("captureDirectShowFormat");i.prefs.remove("captureMfFormat");
+    }
+    if(!i.captureFormatKey.empty())i.prefs[i.captureMediaFoundation?"captureMfFormat":"captureDirectShowFormat"]=utf8Of(i.captureFormatKey);
+    i.captureMediaFoundation=enabled;
+    i.captureFormatKey=wideOf(i.prefs.value(enabled?"captureMfFormat":"captureDirectShowFormat").toString());
+    i.captureFormatList.clear();++i.captureFormatGeneration;
+    i.captureResolutionChoice.clear();i.captureRateChoice.clear();i.captureRequestedResolution.clear();
+    if(!i.persistCaptureSelection(true))emit notice(tr("采集设置保存失败，请检查配置目录是否可写"),true);
+    queryCapture(1,i.captureDevice);
     emit captureChanged();
 }
 QString QmlPlayerBridge::captureDeviceLabel() const {
@@ -305,14 +326,21 @@ void QmlPlayerBridge::setCaptureAudioChannels(int channels) {
 int QmlPlayerBridge::captureColorSpace() const { return int(source::captureColorSpace(impl_->captureColor)); }
 void QmlPlayerBridge::setCaptureColorSpace(int value) {
     if (value < 0 || value > 3) return;
-    impl_->captureColor = source::captureColorOverride(unsigned(value), source::captureColorRange(impl_->captureColor));
+    impl_->captureColor = source::captureColorOverride(unsigned(value), source::captureColorRange(impl_->captureColor), source::captureSdrTransfer(impl_->captureColor));
     if(!impl_->persistCaptureSelection())emit notice(tr("采集设置保存失败，请检查配置目录是否可写"),true);
     emit captureChanged();
 }
 int QmlPlayerBridge::captureColorRange() const { return int(source::captureColorRange(impl_->captureColor)); }
 void QmlPlayerBridge::setCaptureColorRange(int value) {
     if (value < 0 || value > 2) return;
-    impl_->captureColor = source::captureColorOverride(source::captureColorSpace(impl_->captureColor), unsigned(value));
+    impl_->captureColor = source::captureColorOverride(source::captureColorSpace(impl_->captureColor), unsigned(value), source::captureSdrTransfer(impl_->captureColor));
+    if(!impl_->persistCaptureSelection())emit notice(tr("采集设置保存失败，请检查配置目录是否可写"),true);
+    emit captureChanged();
+}
+int QmlPlayerBridge::captureSdrTransfer() const { return int(source::captureSdrTransfer(impl_->captureColor)); }
+void QmlPlayerBridge::setCaptureSdrTransfer(int value) {
+    if (value < 0 || value > 3 || value == captureSdrTransfer()) return;
+    impl_->captureColor = source::captureColorOverride(source::captureColorSpace(impl_->captureColor), source::captureColorRange(impl_->captureColor), unsigned(value));
     if(!impl_->persistCaptureSelection())emit notice(tr("采集设置保存失败，请检查配置目录是否可写"),true);
     emit captureChanged();
 }
@@ -436,7 +464,8 @@ void QmlPlayerBridge::queryCapture(int kind, std::wstring device, bool startupFu
             wideOf(i.prefs.value("captureDraftResolution").toString()):std::wstring{};
     // A DirectShow enumeration can fail to return. A packaged task owns
     // only its argument values, and its future does not join on UI teardown.
-    std::packaged_task<Impl::CaptureQuery()> query([kind, device, preferred, requested, startupFullscreen] {
+    const bool mediaFoundation=i.captureMediaFoundation;
+    std::packaged_task<Impl::CaptureQuery()> query([kind, device, preferred, requested, startupFullscreen, mediaFoundation] {
         Impl::CaptureQuery q; q.kind = kind; q.device = device;q.requestedResolution=requested;
         q.startupFullscreen = startupFullscreen;
         const auto initialized=CoInitializeEx(nullptr, COINIT_MULTITHREADED);
@@ -448,7 +477,8 @@ void QmlPlayerBridge::queryCapture(int kind, std::wstring device, bool startupFu
                 if (kind == 0) q.virtualAudioInstalled = !source::WasapiAudioInput::devices(true,true).empty();
             }
             if (kind != 0) {
-                q.formats = source::CaptureCardSource::formatsByPath(device,&q.info,preferred,requested);
+                q.formats = mediaFoundation ? source::CaptureCardSource::mediaFoundationFormatsByPath(device,&q.info)
+                    : source::CaptureCardSource::formatsByPath(device,&q.info,preferred,requested);
             }
         } catch (...) {q.info.code=E_FAIL;q.info.stage=L"Capture capability exception";}
         CoUninitialize();
@@ -496,6 +526,7 @@ void QmlPlayerBridge::tickCapture() {
         i.captureStatus=tr("读取采集格式失败（%1，0x%2）。%3")
             .arg(utf8Of(q.info.stage), QString::number(quint32(q.info.code),16).toUpper().rightJustified(8,QLatin1Char('0')),
                  uiText(source::captureFailureAdvice(q.info.code)));
+        if(q.info.stage==L"Media Foundation")i.captureStatus+=tr(" Media Foundation cannot open this device. Select DirectShow to retry.");
         emit notice(i.captureStatus,true);emit captureChanged();return;
     }
     if (q.kind == 0 || q.kind == 2) {
@@ -574,6 +605,8 @@ void QmlPlayerBridge::tickCapture() {
                     : source::decklink::isPath(i.captureDevice) ? tr("原生采集先确认有效信号；请在设备列表选择对应的 HDMI/SDI 输入，支持自动检测的卡建议选择自动。Driver 保留驱动当前输入。")
                     : captureBlackmagicDevice() ? tr("请选择与输入信号一致的格式。驱动默认格式不代表检测到的信号。")
                     : tr("连接后使用当前增强设置。格式与音频变更需要重新连接。");
+    if(i.captureMediaFoundation&&i.captureFormatList.empty())
+        i.captureStatus=tr("No supported Media Foundation mode was reported. Select DirectShow for other modes.");
     if(q.info.partial)i.captureStatus=tr("部分采集能力读取失败（%1，0x%2）；当前列表可能不完整，请刷新重试。")
         .arg(utf8Of(q.info.stage),QString::number(quint32(q.info.code),16).rightJustified(8,QLatin1Char('0')));
     veyra::log::info("capture-ui", std::format("formats={} selected={} raw={} rejected={} partial={} fallback={}", i.captureFormatList.size(), !i.captureFormatKey.empty(),q.info.advertised,q.info.rejected,q.info.partial,q.info.fallback));
@@ -598,7 +631,7 @@ bool QmlPlayerBridge::startCaptureSession(bool startupFullscreen) {
     }
     if(device<0){emit notice(tr("请先选择采集设备和格式"),true);return false;}
     if(!format){emit notice(i.captureFormatKey.empty()&&i.capturePrefs.formatKey.empty()?tr("请先选择分辨率和像素格式"):tr("此采集卡无此格式，请重新选择分辨率、帧率和像素格式。"),true);return false;}
-    if(!format->supported){emit notice(tr("设备提供此格式，但当前播放器不支持其尺寸或像素布局，请选择其他格式"),true);return false;}
+    if(!format->supported){emit notice(i.captureMediaFoundation?tr("This compressed subtype is not yet supported by Media Foundation. Choose another format or DirectShow."):tr("设备提供此格式，但当前播放器不支持其尺寸或像素布局，请选择其他格式"),true);return false;}
     if(i.captureAudioMissing){emit notice(tr("上次的音频输入未连接，请插回设备或重新选择音频输入"),true);return false;}
     const int audio = i.captureAudioChoice;
     const source::CaptureDevice* audioDevice = audio >= 0 && size_t(audio) < i.captureAudio.size() ? &i.captureAudio[size_t(audio)] : nullptr;
@@ -999,7 +1032,7 @@ bool QmlPlayerBridge::applyCaptureAutoAdapt(const QString& key, int colorSpace, 
     if (impl_->captureFormatKey != format->key) return false;
     // Colour and range together: a per-device override from an earlier session (HDR · PQ
     // on an SDR plan, or a forced range) is what leaves the picture grey or neon.
-    impl_->captureColor = source::captureColorOverride(unsigned(std::clamp(colorSpace, 0, 3)), 0u);
+    impl_->captureColor = source::captureColorOverride(unsigned(std::clamp(colorSpace, 0, 3)), 0u, source::captureSdrTransfer(impl_->captureColor));
     // Automatically match the card's audio input if none is chosen (or disconnected)
     // and enable local audio monitoring so sound plays immediately out of the box.
     bool autoPickedAudio = false;

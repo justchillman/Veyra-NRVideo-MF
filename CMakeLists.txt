@@ -959,6 +959,7 @@ if(VEYRA_FFMPEG_ROOT AND EXISTS "${VEYRA_FFMPEG_ROOT}/include/libavformat/avform
     src/source/NativeCaptureSink.cpp
     src/source/MediaFileSource.cpp
     src/source/CaptureCardSource.cpp
+    src/source/MfCaptureVideo.cpp
     src/source/DeckLinkCapture.cpp
     src/source/DeckLinkDriver.cpp
     src/source/ElgatoHdrControl.cpp
@@ -1010,12 +1011,20 @@ if(VEYRA_FFMPEG_ROOT AND EXISTS "${VEYRA_FFMPEG_ROOT}/include/libavformat/avform
   endif()
   target_compile_options(veyra_sources PRIVATE /WX-)
   target_compile_features(veyra_sources PRIVATE cxx_std_20)
+  option(VEYRA_CAPTURE_INGRESS_TEST_HOOKS "Enable offline MF compressed ingress harness (not for release)" OFF)
+  if(VEYRA_CAPTURE_INGRESS_TEST_HOOKS)
+    target_compile_definitions(veyra_sources PUBLIC VEYRA_CAPTURE_INGRESS_TEST_HOOKS=1)
+    add_executable(veyra_mf_compressed_ingress_tests tests/integration/MfCompressedIngressTests.cpp)
+    target_compile_features(veyra_mf_compressed_ingress_tests PRIVATE cxx_std_20)
+    target_compile_options(veyra_mf_compressed_ingress_tests PRIVATE /utf-8 /WX-)
+    target_link_libraries(veyra_mf_compressed_ingress_tests PRIVATE veyra_sources ${FFMPEG_LIBRARIES})
+  endif()
   target_link_libraries(veyra_sources PUBLIC veyra_sinks)
   target_compile_definitions(veyra_sources PRIVATE
     UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
   target_include_directories(veyra_sources PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
   target_link_libraries(veyra_sources PUBLIC veyra_pipeline veyra_media veyra_base)
-  target_link_libraries(veyra_sources PRIVATE ${FFMPEG_LIBRARIES} strmiids ole32 oleaut32 d3d12 dxgi cfgmgr32)
+  target_link_libraries(veyra_sources PRIVATE ${FFMPEG_LIBRARIES} strmiids ole32 oleaut32 d3d12 dxgi cfgmgr32 mfplat mfreadwrite mfuuid)
   # Matching FFmpeg imports and external libdovi propagate through veyra_media.
   target_link_libraries(veyra_sources PRIVATE d3d11 windowsapp dwmapi)
 
@@ -2409,12 +2418,13 @@ if(TARGET veyra_qml_ui)
 endif()
 # P4-c: the QML front end hosts the same layered child subtitle window.
 if(TARGET veyra_qml_ui)
-  # Copied next to the link step and named relatively: a short link line keeps
-  # link.exe off the (ANSI-decoded) response file.
+  # CMake's manifest step merges the file before embedding it. Passing
+  # /MANIFESTINPUT directly conflicts with the Ninja vs_link_exe wrapper.
   configure_file(apps/veyra/veyra.manifest ${CMAKE_CURRENT_BINARY_DIR}/veyra-qml.manifest COPYONLY)
-  target_link_options(veyra_qml_ui PRIVATE "/MANIFESTUAC:NO" "/MANIFESTINPUT:veyra-qml.manifest")
-  target_link_options(veyra_portable_launcher PRIVATE "/MANIFESTUAC:NO" "/MANIFESTINPUT:veyra-qml.manifest")
-  target_link_options(veyra_update_worker PRIVATE "/MANIFESTUAC:NO" "/MANIFESTINPUT:veyra-qml.manifest")
+  foreach(veyra_manifest_target veyra_qml_ui veyra_portable_launcher veyra_update_worker)
+    target_sources(${veyra_manifest_target} PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/veyra-qml.manifest)
+    target_link_options(${veyra_manifest_target} PRIVATE "/MANIFESTUAC:NO")
+  endforeach()
 endif()
 # Integration tests that run EngineController need the product's 8 MiB stack:
 # its run() frame alone is ~850 KiB (2.2.3), so with the 1 MiB default these

@@ -86,6 +86,13 @@ inline ColorDescription resolveFrameColor(const AVFrame& frame,ColorDescription 
     if(c.range==ColorRange::Unknown){c.range=(rgb||frame.format==AV_PIX_FMT_YUVJ420P||frame.format==AV_PIX_FMT_YUVJ422P||frame.format==AV_PIX_FMT_YUVJ444P)?ColorRange::Full:ColorRange::Limited;c.rangeAssumed=true;}
     if(c.matrix==YuvMatrix::Unknown){c.matrix=rgb||frame.height>=700?YuvMatrix::BT709:YuvMatrix::BT601;c.matrixAssumed=true;}
     if(c.transfer==TransferFunction::Unknown){c.transfer=rgb?TransferFunction::SRGB:TransferFunction::BT709;c.transferAssumed=true;c.colorSource=ColorSource::Fallback;}
+    if(c.captureSdrTransfer && !c.isHdrPath()) {
+        c.transfer=c.captureSdrTransfer==1?TransferFunction::SRGB:TransferFunction::BT709;
+        c.preserveSdrCodeValues=false;
+        c.displayReferred709=c.captureSdrTransfer==3;
+        c.transferAssumed=false;
+        c.colorSource=ColorSource::Manual;
+    }
     return c;
 }
 // BT.2020 10/12-bit SDR uses the BT.709-compatible OETF. Keep it distinct in

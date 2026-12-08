@@ -22,6 +22,7 @@ extern "C" {
 #include <libavformat/avformat.h>
 #include <libavutil/frame.h>
 #include <libavutil/adler32.h>
+#include <libavutil/mastering_display_metadata.h>
 }
 
 using namespace veyra;
@@ -54,6 +55,20 @@ bool loadAnnexB(const char* path, ElementaryStream& stream, std::string& error)
         return false;
     }
     AVCodecParameters* parameters = format->streams[videoIndex]->codecpar;
+    if(parameters->codec_id==AV_CODEC_ID_MJPEG){
+        stream.codec=source::CaptureCodec::Mjpeg;stream.width=parameters->width;stream.height=parameters->height;
+        AVPacket* packet=av_packet_alloc();
+        while(packet&&av_read_frame(format,packet)>=0){
+            if(packet->stream_index==videoIndex){
+                stream.accessUnits.emplace_back(packet->data,packet->data+packet->size);
+                stream.pts.push_back(av_rescale_q(packet->pts,format->streams[videoIndex]->time_base,AVRational{1,10000000}));
+            }
+            av_packet_unref(packet);
+        }
+        av_packet_free(&packet);avformat_close_input(&format);
+        if(stream.accessUnits.empty()){error="no MJPEG access units";return false;}
+        return true;
+    }
     const char* filterName = nullptr;
     if (parameters->codec_id == AV_CODEC_ID_H264) {
         stream.codec = source::CaptureCodec::H264;
@@ -366,6 +381,104 @@ bool softwareScalingTest(const ElementaryStream& stream,bool nativeSize=false)
     return ok && frames > 0;
 }
 
+bool p010SoftwareTest(const ElementaryStream& stream,bool requireMetadata=false)
+{
+    source::CaptureCompressedDecoder decoder;
+    decoder.preserveCapturePrecision(true);
+    if(!decoder.open(stream.codec,unsigned(stream.width),unsigned(stream.height),nullptr,0,nullptr,nullptr))return false;
+    AVFrame* target=av_frame_alloc();if(!target)return false;
+    target->format=AV_PIX_FMT_P010;target->width=stream.width;target->height=stream.height;
+    bool ok=av_frame_get_buffer(target,32)>=0;unsigned pictures=0;bool sawTenBitDetail=false,sawHdr=false,sawMetadata=false;
+    for(size_t i=0;ok&&i<stream.accessUnits.size();++i){
+        AVFrame* out=nullptr;bool hardware=false;
+        if(decoder.decode(stream.accessUnits[i].data(),stream.accessUnits[i].size(),stream.pts[i],target,&out,hardware)){
+            ok=!hardware&&out==target&&out->format==AV_PIX_FMT_P010&&out->data[0];
+            if(!ok)break;
+            ++pictures;sawHdr|=out->color_trc==AVCOL_TRC_SMPTE2084&&out->color_primaries==AVCOL_PRI_BT2020;
+            const auto* light=av_frame_get_side_data(out,AV_FRAME_DATA_CONTENT_LIGHT_LEVEL);
+            const auto* mastering=av_frame_get_side_data(out,AV_FRAME_DATA_MASTERING_DISPLAY_METADATA);
+            if(light&&light->size>=sizeof(AVContentLightMetadata)&&mastering&&mastering->size>=sizeof(AVMasteringDisplayMetadata)){
+                const auto* level=reinterpret_cast<const AVContentLightMetadata*>(light->data);
+                const auto* display=reinterpret_cast<const AVMasteringDisplayMetadata*>(mastering->data);
+                sawMetadata|=level->MaxCLL==1000&&level->MaxFALL==400&&display->has_luminance;
+            }
+            for(int y=0;y<out->height;++y){const auto* row=reinterpret_cast<const uint16_t*>(out->data[0]+ptrdiff_t(y)*out->linesize[0]);
+                for(int x=0;x<out->width;++x){if(row[x]&63)ok=false;if((row[x]>>6)&3)sawTenBitDetail=true;}}
+        }else if(!decoder.waitingForInput())ok=false;
+    }
+    std::cout<<"P010 software pictures="<<pictures<<" tenBitDetail="<<sawTenBitDetail<<" hdrVui="<<sawHdr<<" metadata="<<sawMetadata<<'\n';
+    av_frame_free(&target);return ok&&pictures>0&&sawTenBitDetail&&sawHdr&&(!requireMetadata||sawMetadata);
+}
+
+bool rejectHigherPrecisionTest(const ElementaryStream& stream)
+{
+    source::CaptureCompressedDecoder decoder;decoder.preserveCapturePrecision(true);
+    if(!decoder.open(stream.codec,unsigned(stream.width),unsigned(stream.height),nullptr,0,nullptr,nullptr))return false;
+    AVFrame* target=av_frame_alloc();if(!target)return false;
+    target->format=AV_PIX_FMT_P010;target->width=stream.width;target->height=stream.height;
+    bool ok=av_frame_get_buffer(target,32)>=0,rejected=false;
+    for(size_t i=0;ok&&i<stream.accessUnits.size();++i){
+        AVFrame* out=nullptr;bool hardware=false;
+        if(decoder.decode(stream.accessUnits[i].data(),stream.accessUnits[i].size(),stream.pts[i],target,&out,hardware)){ok=false;break;}
+        if(!decoder.waitingForInput()){
+            rejected=decoder.lastError()=="capture source exceeds the supported 10-bit P010 precision";
+            break;
+        }
+    }
+    std::cout<<"P010 rejects >10-bit source="<<rejected<<'\n';av_frame_free(&target);return ok&&rejected;
+}
+
+bool p010MjpegTest(const ElementaryStream& stream)
+{
+    source::CaptureCompressedDecoder decoder;decoder.preserveCapturePrecision(true);
+    if(stream.codec!=source::CaptureCodec::Mjpeg||!decoder.open(stream.codec,unsigned(stream.width),unsigned(stream.height),nullptr,0,nullptr,nullptr))return false;
+    AVFrame* target=av_frame_alloc();if(!target)return false;
+    target->format=AV_PIX_FMT_P010;target->width=stream.width;target->height=stream.height;
+    bool ok=av_frame_get_buffer(target,32)>=0;unsigned pictures=0;
+    for(size_t i=0;ok&&i<stream.accessUnits.size();++i){AVFrame* out=nullptr;bool hardware=false;
+        if(decoder.decode(stream.accessUnits[i].data(),stream.accessUnits[i].size(),stream.pts[i],target,&out,hardware)){
+            ++pictures;ok=!hardware&&out==target&&out->format==AV_PIX_FMT_P010&&out->pts==stream.pts[i]&&out->color_range==AVCOL_RANGE_JPEG;
+        }else if(!decoder.waitingForInput())ok=false;
+    }
+    std::cout<<"MJPEG P010 software pictures="<<pictures<<" fullRange="<<ok<<'\n';av_frame_free(&target);return ok&&pictures>0;
+}
+
+bool p010LengthPrefixedTest(const char* path)
+{
+    AVFormatContext* input=nullptr;
+    if(avformat_open_input(&input,path,nullptr,nullptr)<0)return false;
+    if(avformat_find_stream_info(input,nullptr)<0){avformat_close_input(&input);return false;}
+    const int index=av_find_best_stream(input,AVMEDIA_TYPE_VIDEO,-1,-1,nullptr,0);
+    if(index<0){avformat_close_input(&input);return false;}
+    const auto* media=input->streams[index];const auto* params=media->codecpar;
+    const auto codec=params->codec_id==AV_CODEC_ID_HEVC?source::CaptureCodec::Hevc:
+        params->codec_id==AV_CODEC_ID_H264?source::CaptureCodec::H264:source::CaptureCodec::None;
+    source::CaptureCompressedDecoder decoder;decoder.preserveCapturePrecision(true);
+    bool ok=codec!=source::CaptureCodec::None&&params->extradata_size>0&&params->extradata[0]==1&&
+        decoder.open(codec,unsigned(params->width),unsigned(params->height),params->extradata,size_t(params->extradata_size),nullptr,nullptr);
+    AVFrame* target=av_frame_alloc();AVPacket* packet=av_packet_alloc();
+    if(!target||!packet)ok=false;
+    if(ok){target->format=AV_PIX_FMT_P010;target->width=params->width;target->height=params->height;ok=av_frame_get_buffer(target,32)>=0;}
+    unsigned pictures=0;bool hdr=false,detail=false;int64_t lastPts=AV_NOPTS_VALUE;
+    while(ok&&av_read_frame(input,packet)>=0){
+        if(packet->stream_index==index){
+            AVFrame* out=nullptr;bool hardware=false;
+            const int64_t pts=av_rescale_q(packet->pts,media->time_base,AVRational{1,10000000});
+            if(decoder.decode(packet->data,size_t(packet->size),pts,target,&out,hardware)){
+                ok=!hardware&&out==target&&out->format==AV_PIX_FMT_P010&&out->pts!=AV_NOPTS_VALUE&&
+                    (lastPts==AV_NOPTS_VALUE||out->pts>lastPts);
+                if(ok){++pictures;lastPts=out->pts;hdr|=out->color_trc==AVCOL_TRC_SMPTE2084;
+                    for(int y=0;y<out->height&&!detail;++y){const auto* row=reinterpret_cast<const uint16_t*>(out->data[0]+ptrdiff_t(y)*out->linesize[0]);
+                        for(int x=0;x<out->width;++x)if((row[x]>>6)&3){detail=true;break;}}}
+            }else if(!decoder.waitingForInput())ok=false;
+        }
+        av_packet_unref(packet);
+    }
+    std::cout<<"P010 native length-prefixed packets pictures="<<pictures<<" hdr="<<hdr<<" tenBitDetail="<<detail<<'\n';
+    av_packet_free(&packet);av_frame_free(&target);avformat_close_input(&input);
+    return ok&&pictures>0&&hdr&&detail;
+}
+
 int wmain(int argc, wchar_t** argv)
 {
     const auto utf8Path = std::filesystem::path(argc > 1 ? argv[1] : L"loop/local/fixed_clips/test_h264_1080p.mp4").u8string();
@@ -385,6 +498,11 @@ int wmain(int argc, wchar_t** argv)
             <<" native="<<native<<" fixed="<<fixed<<'\n';
         return native&&fixed?0:1;
     }
+    if(argc==3&&std::wstring_view(argv[2])==L"--p010-software")return p010SoftwareTest(stream)?0:1;
+    if(argc==3&&std::wstring_view(argv[2])==L"--p010-hdr-metadata")return p010SoftwareTest(stream,true)?0:1;
+    if(argc==3&&std::wstring_view(argv[2])==L"--p010-reject12")return rejectHigherPrecisionTest(stream)?0:1;
+    if(argc==3&&std::wstring_view(argv[2])==L"--p010-mjpeg")return p010MjpegTest(stream)?0:1;
+    if(argc==3&&std::wstring_view(argv[2])==L"--p010-length-prefixed")return p010LengthPrefixedTest(path)?0:1;
 
     gfx::D3D12DeviceContext context;
     gfx::DeviceContextDesc desc;

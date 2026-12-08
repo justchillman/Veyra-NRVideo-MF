@@ -56,6 +56,13 @@ public:
     // Xbox targets begin with an estimate. In this mode the decoder can resize
     // an owned CPU target to the actual coded dimensions after the first frame.
     void preserveSoftwareStreamExtent(bool enabled);
+    // Opt-in for a capture path that initializes its graph for P010. The
+    // software decoder preserves up to 10-bit samples and frame metadata.
+    // Inputs deeper than 10 bits fail rather than being truncated.
+    void preserveCapturePrecision(bool enabled);
+    // MF compressed input only: 0 follows bitstream, 1 limited, 2 full.
+    // The requested input interpretation is also retained in P010 output.
+    void setCaptureInputRange(unsigned range);
 
     bool open(CaptureCodec codec, unsigned width, unsigned height,
         const uint8_t* extradata, size_t extradataBytes,

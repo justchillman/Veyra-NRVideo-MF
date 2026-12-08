@@ -117,6 +117,14 @@ Turn local video, capture cards and game streaming into one real-time GPU enhanc
 
 **📖 [English User Guide / GitHub Wiki](https://github.com/Likely7/Veyra-NRVideo/wiki)** — installation, software setup, capture card compatibility, troubleshooting, and community-tested solutions. [中文知识库（飞书）](https://qcnv4i7tnd7l.feishu.cn/wiki/space/7688258025282358221?ccm_open_type=lark_wiki_spaceLink&open_tab_from=wiki_home).
 
+## Fork enhancements in development
+
+This fork builds on [Likely7/Veyra-NRVideo](https://github.com/Likely7/Veyra-NRVideo), with planned improvements for live capture and SDR brightness mapping.
+
+- **Selectable capture backend:** Media Foundation is planned as the default, with DirectShow available for compatibility. Device support and performance depend on the capture hardware and driver.
+- **SDR transfer curves:** Capture sources will offer Auto, sRGB, BT.709 and BT.1886 (gamma 2.4). Auto retains the existing capture color behavior.
+- **Validation target:** Llano LCC5046B at 1440p60 NV12. CPU use, latency, color and compatibility still require measurement on the actual device.
+
 ## Latest update · 2.2.4
 
 - Rebuilt fixed-refresh frame pacing (`DisplayLockedPacing`) across 60/120/144/180 Hz displays, true DXGI scanout FPS + monitor-agnostic 200 ms 1% low, and eliminated false FG scheduling downgrades.

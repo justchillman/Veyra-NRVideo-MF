@@ -776,6 +776,9 @@ void QmlPlayerBridge::resumeCaptureSession(bool startupFullscreen) {
     impl_->capturePrefs = ui::CapturePreferenceStore(impl_->dataDir).load();
     if (impl_->capturePrefs.videoPath.empty()) { emit notice(tr("还没有采集记录"), true); return; }
     impl_->captureDevice = impl_->capturePrefs.videoPath;
+    impl_->captureMediaFoundation = !source::decklink::isPath(impl_->captureDevice)&&
+        (impl_->capturePrefs.backendSet?impl_->capturePrefs.mediaFoundation:
+         impl_->capturePrefs.formatKey.empty()||source::CaptureCardSource::isMediaFoundationFormat(impl_->capturePrefs.formatKey));
     impl_->captureColor = impl_->capturePrefs.colorForDevice(impl_->captureDevice);
     queryCapture(2, impl_->captureDevice, startupFullscreen);
 }
