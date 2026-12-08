@@ -1,0 +1,42 @@
+# Veyra-NRVideo-MF fork notice
+
+This is an **unofficial fork** of [Likely7/Veyra-NRVideo](https://github.com/Likely7/Veyra-NRVideo)
+version 2.2.5, licensed **GPL-3.0-only** like upstream (see `LICENSE`, and upstream `NOTICE.md`
+for its additional section 7 permissions). It is not endorsed by the upstream author.
+
+## What this release is
+
+An **overlay**: it contains only files built from this fork's source. It does **not**
+redistribute upstream or third-party runtimes (NVIDIA, DirectML/ONNX, Qt, FFmpeg, libdovi,
+Moonlight, etc.). You must obtain the official `Veyra-2.2.5-NVIDIA-win64-portable.zip`
+yourself and apply the overlay with `Apply-Veyra-MF-Overlay.ps1`. The upstream
+licences and notices remain in the resulting folder.
+
+## Fork changes
+
+- Media Foundation capture backend (NV12, YUY2, RGB24, MJPEG; MJPEG/H.264/HEVC compressed
+  paths), SDR transfer choices, and an MJPEG/VFG scheduling fix.
+- PS5/PS4 Remote Play and Xbox streaming are not built in this fork.
+- Upstream in-app update checking/applying and launcher cleanup are disabled so the fork
+  cannot be replaced by an upstream package. Update manually from this repository.
+- Fix: media paths with non-ASCII characters opened from the command line.
+
+## Known limits
+
+- Tested by the maintainer on a LCC5046B capture card at 1080p60 for the four formats
+  (picture, colour, audio reported normal). Not a colour-reference or A/V-sync measurement.
+  Other cards/modes, HDR, interlaced and device recovery are untested.
+- No latency or CPU improvement is claimed; A/B latency was not measured.
+- Pacing tests were mixed (one retest passed; earlier replay failures were recorded).
+- This overlay was built against FFmpeg 9.0.1 headers and runs with the official 9.0.2
+  runtime; only basic H.264 playback was verified, not every codec/filter.
+- Only the NVIDIA 2.2.5 portable package is supported.
+
+## Provenance
+
+The Media Foundation files were written with AI assistance (Codex) at the maintainer's
+request in a local PushFPS 4.5.9/4.6.0 tree. NitLink (MIT, nitlink-dev/nitlink) was read as a
+technical reference; a line-level comparison found no meaningful copied code (3 generic
+Media Foundation API lines). See `docs/MF_PROTOTYPE_PROVENANCE.md` in the source.
+
+Corresponding source: this repository at the tagged commit recorded in `OVERLAY-MANIFEST.json`.

@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""Build the fork overlay ZIP from a built stage; it contains only fork-built files.
+
+Never includes upstream/third-party runtimes. Inputs are verified against the pinned
+official donor ZIP; each replaced file's donor hash is recorded in the manifest.
+"""
+import argparse, hashlib, json, shutil, zipfile
+from pathlib import Path
+
+DONOR = "33570e6958582fc73304f470ec5e0d1b88c1d7225cb042a5ee521b286eca5e4e"
+ROOT = "Veyra-2.2.5-NVIDIA-win64-portable"
+QML = ["CaptureSourceDialog", "CineBar", "DialogHost", "HomePage", "MinimalPage", "NodePage", "ProPage", "SettingsPage"]
+
+
+def sha(path_or_bytes):
+    if isinstance(path_or_bytes, bytes):
+        return hashlib.sha256(path_or_bytes).hexdigest()
+    with path_or_bytes.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--donor", type=Path, required=True)
+    ap.add_argument("--player", type=Path, required=True)
+    ap.add_argument("--launcher", type=Path, required=True)
+    ap.add_argument("--repo", type=Path, required=True)
+    ap.add_argument("--commit", required=True)
+    ap.add_argument("--version", required=True)
+    ap.add_argument("--out", type=Path, required=True)
+    a = ap.parse_args()
+    if sha(a.donor) != DONOR:
+        raise SystemExit("donor ZIP hash mismatch")
+    sources = {"app/veyra_qml_ui.exe": a.player, "Veyra.exe": a.launcher}
+    for name in QML:
+        sources[f"app/qml/Veyra/{name}.qml"] = a.repo / "qml/Veyra" / f"{name}.qml"
+    rows = []
+    with zipfile.ZipFile(a.donor) as z:
+        for rel, src in sorted(sources.items()):
+            if not src.is_file():
+                raise SystemExit(f"missing input: {src}")
+            replaces = sha(z.read(f"{ROOT}/{rel}"))
+            rows.append({"path": rel, "size": src.stat().st_size, "sha256": sha(src), "replaces": replaces})
+    manifest = {"schema": 1, "forkVersion": a.version, "sourceCommit": a.commit,
+                "baseArchiveName": f"{ROOT}.zip", "baseArchiveSha256": DONOR, "baseRootFolder": ROOT, "files": rows}
+    if a.out.exists():
+        raise SystemExit("output exists")
+    stage = a.out.with_suffix(".stage")
+    shutil.rmtree(stage, ignore_errors=True)
+    for rel, src in sources.items():
+        t = stage / "files" / rel
+        t.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, t)
+    here = Path(__file__).resolve().parent
+    shutil.copy2(here / "Apply-Veyra-MF-Overlay.ps1", stage / "Apply-Veyra-MF-Overlay.ps1")
+    shutil.copy2(here / "FORK-NOTICE.md", stage / "FORK-NOTICE.md")
+    shutil.copy2(a.repo / "LICENSE", stage / "LICENSE")
+    (stage / "OVERLAY-MANIFEST.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n")
+    with zipfile.ZipFile(a.out, "w", zipfile.ZIP_DEFLATED) as z:
+        for p in sorted(stage.rglob("*")):
+            if p.is_file():
+                z.write(p, p.relative_to(stage).as_posix())
+    shutil.rmtree(stage)
+    print(f"{a.out} {sha(a.out)} files={len(rows)}")
+
+
+if __name__ == "__main__":
+    main()

@@ -136,3 +136,16 @@ The original candidate remains unchanged.
 SHA-256/size list for a clean stage. Its output is unsigned, explicitly
 `releaseReady: false`, and is neither an updater manifest nor proof of rights.
 It is not yet integrated with a production launcher or release pipeline.
+
+## Release approach (2026-12-09)
+
+Because redistribution rights for upstream/NVIDIA/third-party runtimes are not
+established for this fork, the first release is an **overlay** (`scripts/release/`):
+only ten fork-built files (player, launcher, eight QML files) plus notices, a
+SHA-256 manifest and an apply script. Users supply the official 2.2.5 NVIDIA ZIP, whose
+hash is verified. Applying it to the donor ZIP was tested: all other 1,916 donor
+files remain byte-identical; Veyra.exe starts the player; the H.264 sample opened with
+ASCII and Chinese paths; no update checks were logged. The overlay was built from
+source commit `8eda1a69`; later commits add release scripts/documents only.
+Remaining unverified: MF on real hardware with this exact overlay, other codecs,
+other GPUs, and the licensing of upstream components (unchanged, user-supplied).
