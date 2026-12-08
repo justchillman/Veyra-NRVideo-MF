@@ -62,8 +62,10 @@ int wmain(int argc,wchar_t** argv){
     if(FAILED(CoInitializeEx(nullptr,COINIT_MULTITHREADED)))return 2;
     const bool llanoEffects=scenario==L"capture-llano-mf-effects"||scenario==L"capture-llano-mf-mjpeg-effects";
     const bool llanoDsMjpeg=scenario==L"capture-llano-dshow-mjpeg";
+    // A/B of capture backends: NV12, VFG only (no NR/SR/AA), same 2560x1440 60 fps mode.
+    const bool llanoVfgDs=scenario==L"capture-llano-dshow-vfg",llanoVfgMf=scenario==L"capture-llano-mf-vfg",llanoVfg=llanoVfgDs||llanoVfgMf;
     const bool llanoMjpeg=scenario==L"capture-llano-mf-mjpeg"||scenario==L"capture-llano-mf-mjpeg-effects"||llanoDsMjpeg;
-    const bool llanoMf=scenario==L"capture-llano-mf"||llanoEffects||llanoMjpeg;
+    const bool llanoMf=scenario==L"capture-llano-mf"||llanoEffects||llanoMjpeg||llanoVfg;
     const bool physical=scenario==L"capture-nr"||scenario==L"capture-nr-recovery"||llanoMf;
     if(physical&&(multiplier<2||multiplier>6))return 2;
     std::wstring sourcePath=argv[1];
@@ -71,14 +73,14 @@ int wmain(int argc,wchar_t** argv){
         const auto devices=veyra::source::CaptureCardSource::deviceDetails();
         const auto device=std::find_if(devices.begin(),devices.end(),[&](const auto& d){return d.name==(llanoMf?L"LCC5046B":L"VC-007PRO");});
         if(device==devices.end()){std::cout<<(llanoMf?"FAIL LCC5046B missing":"FAIL VC-007PRO missing")<<std::endl;return 3;}
-        const auto formats=llanoMf&&!llanoDsMjpeg?veyra::source::CaptureCardSource::mediaFoundationFormatsByPath(device->path):veyra::source::CaptureCardSource::formatsByPath(device->path);
+        const auto formats=llanoMf&&!llanoDsMjpeg&&!llanoVfgDs?veyra::source::CaptureCardSource::mediaFoundationFormatsByPath(device->path):veyra::source::CaptureCardSource::formatsByPath(device->path);
         const auto format=std::find_if(formats.begin(),formats.end(),[&](const auto& f){return f.supported&&!f.interlaced&&f.width==(llanoMf?2560:3840)&&f.height==(llanoMf?1440:2160)&&std::abs(f.fps-(llanoMf?60:30))<.1&&f.pixel==(llanoMjpeg?L"MJPEG":L"NV12");});
         if(format==formats.end()){std::cout<<(llanoMf?"FAIL exact 2560x1440 60fps NV12 MF format missing":"FAIL exact 3840x2160 30fps NV12 format missing")<<std::endl;return 3;}
         const auto audios=veyra::source::CaptureCardSource::deviceDetails(true);
         const auto audio=std::find_if(audios.begin(),audios.end(),[](const auto& a){return a.wasapi&&a.name.find(L"HDMI (VC-007PRO)")!=std::wstring::npos;});
         const int audioMode=!llanoMf&&audio!=audios.end()?veyra::source::kCaptureAudioWasapi:veyra::source::kCaptureAudioDisabled;
         sourcePath=veyra::source::CaptureCardSource::makeCapturePath(unsigned(device-devices.begin()),*device,format->index,audioMode,!llanoMf&&audio!=audios.end()?&*audio:nullptr,0,llanoMf?60:0,llanoMf?format->key:std::wstring{});
-        std::cout<<(llanoDsMjpeg?"capture=LCC5046B DirectShow input=2560x1440 fps=":llanoMf?"capture=LCC5046B MF input=2560x1440 fps=":"capture=VC-007PRO input=3840x2160 fps=")<<format->fps<<" inputFormat="<<(llanoMjpeg?"MJPEG":"NV12")<<" formatIndex="<<format->index<<" audioMode="<<audioMode<<" NR=realtime1080 FG="<<(llanoMf?"VFG":"DLSS")<<multiplier<<"X SR="<<(llanoEffects?"4K SMAA=on":"off")<<std::endl;
+        std::cout<<(llanoDsMjpeg||llanoVfgDs?"capture=LCC5046B DirectShow input=2560x1440 fps=":llanoMf?"capture=LCC5046B MF input=2560x1440 fps=":"capture=VC-007PRO input=3840x2160 fps=")<<format->fps<<" inputFormat="<<(llanoMjpeg?"MJPEG":"NV12")<<" formatIndex="<<format->index<<" audioMode="<<audioMode<<" NR="<<(llanoVfg?"off":"realtime1080")<<" FG="<<(llanoMf?"VFG":"DLSS")<<multiplier<<"X SR="<<(llanoEffects?"4K SMAA=on":"off")<<std::endl;
     }
     const auto envText=[](const wchar_t* name){wchar_t value[64]{};return GetEnvironmentVariableW(name,value,64)?std::wstring(value):std::wstring();};
     const bool pacingFullscreen=envText(L"VEYRA_TEST_PACING_FULLSCREEN")==L"1";
@@ -141,7 +143,7 @@ int wmain(int argc,wchar_t** argv){
         if(GetEnvironmentVariableW(L"VEYRA_TEST_VFG_NO_AUTO_REGULATE",nullptr,0)>0)effects.vfgAutoRegulate=false;
         const bool replayNr1440=replayVfg&&envText(L"VEYRA_TEST_PACING_NR1440")==L"1";
         if(replayNr1440){effects.nr=true;effects.nrPolicy=veyra::pipeline::NrSizePolicy::P1440;}
-        if(physical){effects.nr=true;effects.sr=llanoEffects;if(llanoMf)effects.frameGenerationBackend=FrameGenerationBackend::Vfg;
+        if(physical){effects.nr=!llanoVfg;effects.sr=llanoEffects;if(llanoMf)effects.frameGenerationBackend=FrameGenerationBackend::Vfg;
             if(llanoEffects){effects.srTarget=veyra::pipeline::SrTarget::Uhd4K;effects.antiAlias.enabled=true;effects.antiAlias.method=AntiAliasMethod::Smaa;}}
         if(const auto content=envText(L"VEYRA_TEST_PACING_CONTENT");!content.empty())
             effects.content=content==L"auto"?ContentRate::Auto:content==L"60to30"?ContentRate::Capture60To30:content==L"60to30orig"?ContentRate::Capture60To30Original:ContentRate::Transport;
@@ -162,7 +164,7 @@ int wmain(int argc,wchar_t** argv){
         auto pump=[] {MSG msg;while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)){TranslateMessage(&msg);DispatchMessageW(&msg);}};
         auto wait=[&](auto predicate,int ms=15000){auto end=Clock::now()+std::chrono::milliseconds(ms);while(Clock::now()<end){pump();auto s=engine.snapshot();if(s.failed)return false;if(predicate(s))return true;std::this_thread::sleep_for(std::chrono::milliseconds(2));}return false;};
         check(wait([](auto& s){return s.frames>10;},scenario==L"native-effects"||scenario==L"latency-screen-sr"||overBudgetVfg?30000:15000),"first frames");
-        if(physical){const auto warm=Clock::now();check(wait([&](auto& s){return Clock::now()-warm>=std::chrono::seconds(10)&&s.nrActive&&s.fgActive;},20000),"ten second warmup with NR and frame generation active");}
+        if(physical){const auto warm=Clock::now();check(wait([&](auto& s){return Clock::now()-warm>=std::chrono::seconds(10)&&(llanoVfg||s.nrActive)&&s.fgActive;},20000),"ten second warmup with frame generation active");}
         if(replayNr1440){const auto warm=Clock::now();check(wait([&](auto& s){return Clock::now()-warm>=std::chrono::seconds(10)&&s.nrActive&&s.fgActive;},20000),"ten second warmup with NR and VFG active");}
         std::ofstream samples(dir/L"snapshots.csv");samples<<"wall,position,frames,generated,lateMs,queueReadyMs,presentMs,skipped,effective,mode,sync,revision\n";
         const auto reportVrr=[&](const char* phase){
@@ -186,7 +188,7 @@ int wmain(int argc,wchar_t** argv){
         const auto speed=(last.position-first.position)/std::chrono::duration<double>(Clock::now()-start).count();
         std::cout<<"measurementEnd="<<host()<<" elapsedSeconds="<<std::chrono::duration<double>(Clock::now()-start).count()<<std::endl;
         reportVrr("end");
-        if(physical){check(last.nrActive&&last.fgActive&&last.nrEvaluated>first.nrEvaluated,"real capture NR and frame generation remain active");std::cout<<"captureReceivedDelta="<<last.captureReceived-first.captureReceived<<" captureDroppedDelta="<<last.captureDropped-first.captureDropped<<" generatedDelta="<<last.generated-first.generated<<" requested="<<mode<<" effective="<<(last.presentationEffective.enabled?int(last.presentationEffective.mode):-1)<<std::endl;}
+        if(physical){check(last.fgActive&&(llanoVfg||(last.nrActive&&last.nrEvaluated>first.nrEvaluated)),"real capture frame generation (and NR unless VFG-only) remain active");std::cout<<"captureReceivedDelta="<<last.captureReceived-first.captureReceived<<" captureDroppedDelta="<<last.captureDropped-first.captureDropped<<" generatedDelta="<<last.generated-first.generated<<" requested="<<mode<<" effective="<<(last.presentationEffective.enabled?int(last.presentationEffective.mode):-1)<<std::endl;}
         if(replayRife){
             const auto& flow=last.metrics.flow;
             const auto& after=flow.counters;
