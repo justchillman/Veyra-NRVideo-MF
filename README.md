@@ -35,7 +35,7 @@
 
 ### Real-time GPU Video Enhancement for Windows
 
-**Super Resolution · Denoising · HDR · Frame Generation · Capture · PS5 / Xbox / PC Streaming**
+**Super Resolution · Denoising · HDR · Frame Generation · Capture · PC Streaming**
 
 Turn local video, capture cards and game streaming into one real-time GPU enhancement pipeline.
 
@@ -119,19 +119,21 @@ Turn local video, capture cards and game streaming into one real-time GPU enhanc
 
 ## Fork enhancements in development
 
-This fork builds on [Likely7/Veyra-NRVideo](https://github.com/Likely7/Veyra-NRVideo), with planned improvements for live capture and SDR brightness mapping.
+This fork builds on [Likely7/Veyra-NRVideo](https://github.com/Likely7/Veyra-NRVideo) 2.2.5 and focuses on capture-card integration.
 
-- **Selectable capture backend:** Media Foundation is planned as the default, with DirectShow available for compatibility. Device support and performance depend on the capture hardware and driver.
-- **SDR transfer curves:** Capture sources will offer Auto, sRGB, BT.709 and BT.1886 (gamma 2.4). Auto retains the existing capture color behavior.
-- **Validation target:** Llano LCC5046B at 1440p60 NV12. CPU use, latency, color and compatibility still require measurement on the actual device.
+- **Capture backend:** Media Foundation is the default for new selections; DirectShow remains available. If a format cannot be opened, select DirectShow manually; the backend does not silently switch.
+- **MF formats:** NV12, YUY2, RGB24 and MJPEG are the supported targets, subject to the device and driver. A user reported normal video, colour and audio at 1080p60 on an LCC5046B.
+- **Capture SDR transfer:** Auto (preserves the existing capture behaviour), sRGB, BT.709 and BT.1886 (ideal-black gamma 2.4). This setting does not apply to video files or override HDR transfer metadata.
+- **Performance:** lower CPU use and end-to-end latency are goals, not established benchmark results. Behaviour varies by device and driver.
+- **Excluded:** PS5/PS4 Remote Play and Xbox Streaming are not included in this fork. A PS5, Xbox or Switch can still be used as an HDMI capture-card source. Moonlight/Sunshine PC streaming remains available.
 
-## Latest update · 2.2.4
+## Upstream base · 2.2.5
 
 - Rebuilt fixed-refresh frame pacing (`DisplayLockedPacing`) across 60/120/144/180 Hz displays, true DXGI scanout FPS + monitor-agnostic 200 ms 1% low, and eliminated false FG scheduling downgrades.
 - Unified NVIDIA and AMD under default-on DirectML + HLSL Performance Optimized VFG with Flash-LDS fused `FGX_Medium` shaders.
-- Upgrades for PS5/Xbox streaming & controllers (PS5 auto vehicle adaptive triggers, Xbox WebView2 V2 & capture control fixes), GameSub audio-fingerprint subtitles, Dolby Vision/HDR, Intel Arc FSR4, AMD NR, OBS virtual camera, CLI/IPC, and 10-language UI.
+- Upstream also includes GameSub, Dolby Vision/HDR, GPU compatibility, OBS virtual camera, CLI/IPC, and 10-language UI changes. This fork excludes PS5 and Xbox streaming.
 
-[Full 2.2.4 changes](https://github.com/Likely7/Veyra-NRVideo/releases/tag/v2.2.4) · [2.2.3 release](https://github.com/Likely7/Veyra-NRVideo/releases/tag/v2.2.3)
+[Upstream 2.2.5 release notes](https://github.com/Likely7/Veyra-NRVideo/releases/tag/v2.2.5)
 
 ## Highlights
 
@@ -139,13 +141,13 @@ This fork builds on [Likely7/Veyra-NRVideo](https://github.com/Likely7/Veyra-NRV
 
 - **Rebuilt interface:** Home, Cinema, Professional List, Nodes, Colour, Export and Settings; Simplified/Traditional Chinese, English, Japanese and Korean.
 - **Node editing and layered NR:** executable connections, independent NR/colour parameters, separate List/Node configurations, sessions and presets.
-- **PC / Xbox streaming:** Moonlight/Sunshine-compatible PC streaming and unofficial experimental Xbox support, alongside PS5, capture cards and screen capture.
+- **PC streaming:** Moonlight/Sunshine-compatible PC streaming, alongside capture cards and screen capture.
 - **New export workflow:** editable ordered queue, trimming, MP4/MKV, multiple audio/embedded subtitle tracks, cancellation/retry and completion sound.
 - **Enhancement and compatibility:** SF310.9.16 performance/legacy models, NVIDIA original for RTX50 and AMD lmxxf, DLSS/XeSS/FSR options, capture improvements and a persistent OBS Game Capture switch with restart confirmation. Full details are in the Release.
 
 ## Install and upgrade
 
-Download the [Veyra 2.2.4 Setup EXE or portable ZIP](https://github.com/Likely7/Veyra-NRVideo/releases/tag/v2.2.4) for Veyra's active GPU. Run Setup, or extract the portable ZIP with Windows or 7-Zip into a new writable folder and launch **Veyra.exe**. You need one GPU package to run the application; source assets are only for rebuilding. Windows 11 x64 and DirectX 12 are required; Qt and approved runtimes are included, while GPU/capture drivers are installed separately. Backend hardware requirements vary; most local tests used an RTX 5070.
+This fork is under development; an upstream Veyra download does not include this fork's capture changes. Use a separately identified fork build when available. Windows 11 x64 and DirectX 12 are required; GPU and capture drivers are installed separately.
 
 Start with effects off, check picture/sound, then enable effects individually. High resolution, layered NR and frame generation increase GPU/VRAM requirements.
 
@@ -159,13 +161,14 @@ For recorded radio shows and podcasts, Veyra can match [prepared subtitles again
 
 ### Sources and pages
 
-Home offers files, capture card, PS5, PC, Xbox and screen capture. Files/images can also be dropped into the window. Move to the bottom edge to reveal navigation between Home, Cinema, Professional, Colour, Export and Settings.
+Home offers files, capture card, PC streaming and screen capture. Files/images can also be dropped into the window. Move to the bottom edge to reveal navigation between Home, Cinema, Professional, Colour, Export and Settings.
 
 **Screen capture** is for viewing video from a window or display. Choose **Continue to capture** in the notice to select a source. Mouse click-through has been removed. For PC games, older titles and emulators, see [Magpie Experimental](https://github.com/SAOG0721/Magpie).
 
 - Cinema prioritises the picture with a floating source/transport/audio/fullscreen bar, optionally hidden in settings.
 - Professional List has Picture, Frame generation, Colour, Sound and Display tabs. The order strip locates effects; bottom panels report source/output, GPU stage time and load.
 - Click a file's picture to pause/resume; left/right arrows seek five seconds. Double-click or use the fullscreen button. The fullscreen top-edge bar switches Cinema/Professional; **Home** opens quick controls in fullscreen List mode, **Ctrl+L** locks controls. Shortcuts are configurable.
+- Enhancement hotkeys: **Ctrl+Alt+PgDown / PgUp** next / previous preset, **Ctrl+Alt+G** cycle the frame generation multiplier (only values the current backend offers), **Ctrl+Alt+F** frame generation, **Ctrl+Alt+S** SR, **Ctrl+Alt+N** all NR layers, **Ctrl+Alt+C** compare on/off. Each change is confirmed on screen (not in recordings, replay or the virtual camera). They can be rebound in Settings → Shortcuts but not cleared; if an older custom binding already uses one of these keys, that action keeps it and the new one starts unbound until you set it. They do nothing while a text field has focus. Shortcuts do not reach Veyra while the keyboard and mouse are captured by a PC stream; release them first. On keyboard layouts that type letters with AltGr, or with other apps that own Ctrl+Alt hotkeys, rebind them.
 - Use Screenshot and the preset menu to save pictures and personal settings. No imposed built-in quality presets.
 
 ### List mode
@@ -193,17 +196,11 @@ Select Nodes at the top of Professional. This is an executable chain editor:
 
 ### Capture and streaming
 
-PS5 / PS4 Remote Play also supports **PSN remote streaming** (browser sign-in and first connection without LAN pairing); see [docs/PSN_REMOTE_STREAMING.md](docs/PSN_REMOTE_STREAMING.md).
-
 | Source | Setup |
 |---|---|
 | Capture card | Select device, resolution, rate, then a supported pixel format and audio input. Close competing apps. Match PQ/HLG/709 and Limited/Full to the signal. Magewell Pro Capture has a dedicated low-latency option. |
-| PS5 | Enable Remote Play and discover/enter the console IP. Click **Get Account ID** to open the [Account ID guide](docs/PSN_ACCOUNT_ID.md) (Sony's own sign-in via [chiaki-ng](https://github.com/chiaki-ng/chiaki-ng); never paste your NPSSO cookie into a third-party site), copy the numeric or Base64 Account ID into Veyra, then enter the console’s eight-digit pairing code. Saved consoles reconnect directly. |
 | PC | Install/configure Sunshine yourself; discover/add the host, PIN-pair, select app/desktop and connect. Sunshine is not bundled. |
-| Xbox | Follow device-code sign-in and select a console with remote features enabled. Unofficial/experimental; account, service and console restrictions apply. |
 | Screen | Select a window/display; avoid recursively capturing Veyra itself. |
-
-For **Capture card → PS5 controller control**, pair the console first. Third-party streaming software can relay this PC's enhanced picture and forward remote input. Enable background controller forwarding and audio monitoring as needed. See the 2.0.8 update for setup and hardware limits.
 
 Pausing capture/streaming freezes the preview while keeping the session, not the host game. Physical hardware, networks, HDR and controllers need individual validation.
 
@@ -227,14 +224,14 @@ Settings include language/scale, shortcuts, monitoring GPU, audio devices and co
 
 ## Limitations
 
-RTSS compatibility was verified locally with RTSS 7.3.7 on an RTX 5070; GamePP and other overlay/hardware combinations remain unverified. Real-console Xbox long runs and console/VRR capture still need field retesting. RTX 30/40 community NR/FG, FSR 4 ML hardware, some NR TDR/VRAM-growth reports and cross-device streaming retain unresolved/unverified cases. See the Release. Community runtimes are not vendor certification or a complete official DLSS 5 integration.
+RTSS compatibility was verified locally with RTSS 7.3.7 on an RTX 5070; GamePP and other overlay/hardware combinations remain unverified. Console/VRR capture still needs field retesting. RTX 30/40 community NR/FG, FSR 4 ML hardware, some NR TDR/VRAM-growth reports and cross-device streaming retain unresolved/unverified cases. See the Release. Community runtimes are not vendor certification or a complete official DLSS 5 integration.
 
 ## Architecture
 
 ```mermaid
 flowchart TD
     UI[Qt Quick / QML pages] --> Bridge[Shared Bridge / settings / sessions / presets]
-    Sources[Files / capture / PS5 / PC / Xbox / screen] --> Source[FrameSource: frames, timestamps, colour]
+    Sources[Files / capture / PC streaming / screen] --> Source[FrameSource: frames, timestamps, colour]
     Bridge --> Graph[Shared EnhanceGraph: valid chain]
     Source --> Graph
     Graph --> Effects[Multiple NR / single SR / colour / Video HDR]
@@ -254,7 +251,7 @@ ANR host source is traceable; beta runtime files are excluded under upstream res
 
 Developer entry: [current documentation](docs/README.md), [build and validation](docs/DEVELOPMENT.md), [UI code responsibilities](docs/ARCHITECTURE.md). Historical task notes are indexed separately.
 
-Original code: GPL-3.0. The combined Chiaki streaming application is also subject to AGPL-3.0 and its OpenSSL exception (licenses/remoteplay). [Third-party notices](THIRD_PARTY_NOTICES.md), [2.2.4 corresponding source](https://github.com/Likely7/Veyra-NRVideo/releases/tag/v2.2.4-sources). Source Git excludes proprietary runtimes/models. Release manifests audit publisher files, not hash-lock user DLL replacements.
+Original code: [GPL-3.0](LICENSE) with GPL-3.0 Section 7 additional SDK linking permissions ([NOTICE.md](NOTICE.md)). The retained upstream source and third-party notices must be reviewed for the actual components included in any distribution. [Third-party notices](THIRD_PARTY_NOTICES.md), [2.2.4 corresponding source](https://github.com/Likely7/Veyra-NRVideo/releases/tag/v2.2.4-sources). Source Git excludes proprietary runtimes/models. Release manifests audit publisher files, not hash-lock user DLL replacements.
 
 ## Support
 

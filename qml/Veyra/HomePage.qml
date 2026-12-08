@@ -221,7 +221,7 @@ VPage {
             Layout.preferredWidth: Math.min(1044, root.width - 48)
             spacing: root.compact ? 8 : 12
             readonly property int cardWidth: root.compact
-                ? Math.max(1, Math.min(164, Math.floor((Layout.preferredWidth - 5 * spacing) / 6))) : 164
+                ? Math.max(1, Math.min(164, Math.floor((Layout.preferredWidth - 3 * spacing) / 4))) : 164
             readonly property int cardHeight: root.compact ? 80 : 124
             // Capture subtitles name the last device. Remote Play always names
             // both supported transports, including before a console is saved.
@@ -233,9 +233,7 @@ VPage {
                 switch (act) {
                 case "file": return qsTr("MP4 · MKV · 图片")
                 case "capture": return veyra.hasCaptureSession ? veyra.captureSessionSummary.split(" · ")[0] : qsTr("HDMI 采集设备")
-                case "ps5": return qsTr("PSN 远程 / 局域网")
                 case "moonlight": return veyra.moonlight && veyra.moonlight.state.lastLabel ? veyra.moonlight.state.lastLabel : qsTr("Sunshine 主机")
-                case "xbox": return veyra.xbox && veyra.xbox.state.lastLabel ? veyra.xbox.state.lastLabel : qsTr("账号登录 · 实验")
                 default: return qsTr("窗口或显示器")
                 }
             }
@@ -244,9 +242,7 @@ VPage {
                 model: [
                     { glyph: "folder", title: qsTr("打开视频"), act: "file" },
                     { glyph: "video", title: qsTr("采集卡"), act: "capture" },
-                    { glyph: "gamepad", title: qsTr("PS5 / PS4 串流"), act: "ps5" },
                     { glyph: "cast", title: qsTr("PC 串流"), act: "moonlight" },
-                    { glyph: "gamepad", title: qsTr("Xbox 串流"), act: "xbox" },
                     { glyph: "monitor", title: qsTr("屏幕捕获"), act: "screen" }
                 ]
                 // The layout owns the slot's position, so the card inside it is free to
@@ -300,9 +296,7 @@ VPage {
                         switch (modelData.act) {
                         case "file": veyra.openFileDialog(); break
                         case "capture": veyra.openCaptureDialog(); break
-                        case "ps5": veyra.openPs5Dialog(); break
                         case "moonlight": veyra.openMoonlightDialog(); break
-                        case "xbox": veyra.openXboxDialog(); break
                         case "screen": veyra.openScreenCaptureDialog(); break
                         }
                     }
