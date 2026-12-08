@@ -200,6 +200,8 @@ private:
         sample->GetSampleDuration(&duration);
         UINT32 discontinuity = 0;
         sample->GetUINT32(MFSampleExtension_Discontinuity, &discontinuity);
+        UINT64 deviceTimestamp = 0;
+        g_mfDeviceTimestamp100ns = SUCCEEDED(sample->GetUINT64(MFSampleExtension_DeviceTimestamp, &deviceTimestamp)) ? int64_t(deviceTimestamp) : 0;
         ComPtr<IMFMediaBuffer> buffer;
         DWORD count = 0;
         if (FAILED(sample->GetBufferCount(&count)) || !count) return false;

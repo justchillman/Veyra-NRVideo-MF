@@ -1,3 +1,4 @@
+#include "veyra/diagnostics/DiagnosticTrace.h"
 #include "veyra/engine/EngineController.h"
 #include "veyra/gfx/GpuSchedulingPriority.h"
 #include "veyra/gfx/NvidiaVrr.h"
@@ -59,6 +60,9 @@ int wmain(int argc,wchar_t** argv){
     if(!GetEnvironmentVariableW(L"VEYRA_VERBOSE_FRAME_LOGS",nullptr,0))
         SetEnvironmentVariableW(L"VEYRA_VERBOSE_FRAME_LOGS",screen&&!latency?L"0":L"1");
     veyra::Logger::instance().openFile((dir/L"engine.log").wstring());veyra::Logger::instance().setConsoleEnabled(false);
+    // VEYRA_TEST_PACING_TRACE=1 records the frame trace (frame-trace.csv) for per-frame capture -> Present latency.
+    const bool frameTrace=GetEnvironmentVariableW(L"VEYRA_TEST_PACING_TRACE",nullptr,0)>0;
+    if(frameTrace&&!veyra::diagnostics::startDiagnosticTrace(dir/L"frame-trace.csv",std::chrono::minutes(10)))return 2;
     if(FAILED(CoInitializeEx(nullptr,COINIT_MULTITHREADED)))return 2;
     const bool llanoEffects=scenario==L"capture-llano-mf-effects"||scenario==L"capture-llano-mf-mjpeg-effects";
     const bool llanoDsMjpeg=scenario==L"capture-llano-dshow-mjpeg";
@@ -301,5 +305,6 @@ int wmain(int argc,wchar_t** argv){
         engine.stop();check(wait([&](auto&){return engine.idle();}),"clean stop");
     }
     if(inputWindow){PostMessageW(inputWindow,WM_CLOSE,0,0);if(WaitForSingleObject(inputProcess.hProcess,3000)!=WAIT_OBJECT_0){TerminateProcess(inputProcess.hProcess,2);WaitForSingleObject(inputProcess.hProcess,1000);}CloseHandle(inputProcess.hProcess);}
+    if(frameTrace)veyra::diagnostics::stopDiagnosticTrace();
     DestroyWindow(window);CoUninitialize();return failures?1:0;
 }

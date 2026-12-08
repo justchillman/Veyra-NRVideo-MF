@@ -10,6 +10,10 @@
 
 namespace veyra::source {
 
+// Diagnostic hand-off, set on the delivering thread just before the delivery callback runs:
+// MFSampleExtension_DeviceTimestamp of the current sample (100 ns units), or 0 if absent.
+inline thread_local int64_t g_mfDeviceTimestamp100ns = 0;
+
 class MfCaptureVideo {
 public:
     enum class Pixel { Nv12, Yuy2, Uyvy, P010, Rgb24, Mjpeg, LegacyAuto,

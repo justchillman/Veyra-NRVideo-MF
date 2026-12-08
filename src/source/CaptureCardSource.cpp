@@ -13,6 +13,8 @@
 #include "veyra/source/CaptureDriverCadence.h"
 #include <unordered_set>
 #include <avrt.h>
+#include <share.h>
+#include <cstdio>
 #include "veyra/source/CaptureBuffer.h"
 #include "veyra/source/CaptureFormatRank.h"
 #include "veyra/source/CaptureFrameIntervals.h"
@@ -926,6 +928,29 @@ static bool writeCaptureFrame(const CaptureMediaLayout& layout,const uint8_t* da
     }
     return copyCapturePixels(layout,data,bytes,frame,flipRows);
 }
+// Diagnostic only (VEYRA_TEST_CAPTURE_TS_LOG=<csv>): one row per delivered sample joining the callback's host
+// arrival (same clock and units as the frame trace's arrivalHost) with the capture device's own timestamp
+// converted to that clock, so tools can compute device-capture -> Present latency per backend.
+struct CaptureTimestampLog {
+    FILE* file=nullptr;std::mutex mutex;
+    CaptureTimestampLog(){
+        wchar_t path[1024]{};
+        const auto n=GetEnvironmentVariableW(L"VEYRA_TEST_CAPTURE_TS_LOG",path,DWORD(std::size(path)));
+        if(!n||n>=std::size(path))return;
+        file=_wfsopen(path,L"wb",_SH_DENYNO);
+        if(file)std::fputs("arrivalHost,deviceHost,kind\n",file);
+    }
+    ~CaptureTimestampLog(){if(file)std::fclose(file);}
+    void add(int64_t arrivalHost,int64_t deviceHost,const char* kind){
+        if(!file)return;
+        std::lock_guard lock(mutex);
+        std::fprintf(file,"%lld,%lld,%s\n",(long long)arrivalHost,(long long)deviceHost,kind);
+    }
+};
+static CaptureTimestampLog& captureTimestampLog(){static CaptureTimestampLog value;return value;}
+static int64_t hostTicks100ns(std::chrono::steady_clock::time_point point){
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(point.time_since_epoch()).count()/100;
+}
 struct CaptureCardSource::Impl:ISampleGrabberCB {
     using Clock=std::chrono::steady_clock;
     static constexpr auto videoGapTimeout=std::chrono::seconds(3);
@@ -1135,6 +1160,7 @@ struct CaptureCardSource::Impl:ISampleGrabberCB {
             wake.notify_all();return;
         }
         const auto arrival=Clock::now();
+        captureTimestampLog().add(hostTicks100ns(arrival),g_mfDeviceTimestamp100ns,"mf-compressed");
         const double time=double(timestamp)/1e7;
         {
             std::lock_guard lock(mutex);
@@ -1167,6 +1193,7 @@ struct CaptureCardSource::Impl:ISampleGrabberCB {
     void deliverExternal(const uint8_t* data,size_t bytes,double deviceSeconds,bool discontinuity,int64_t duration100ns=0,int64_t nativePts100ns=0,unsigned actualStride=0,int bottomUp=-1){
         if(!acceptingSamples())return;
         const auto arrival=Clock::now();
+        if(mfVideo)captureTimestampLog().add(hostTicks100ns(arrival),g_mfDeviceTimestamp100ns,"mf-raw");
         auto sampleLayout=layout;
         if(actualStride&&actualStride!=layout.stride){
             sampleLayout.stride=actualStride;
@@ -1454,6 +1481,7 @@ struct CaptureCardSource::Impl:ISampleGrabberCB {
         const auto arrival=Clock::now();BYTE* data=nullptr;
         REFERENCE_TIME sampleStart=0,sampleEnd=0;
         const HRESULT timeHr=sample?sample->GetTime(&sampleStart,&sampleEnd):E_POINTER;
+        if(SUCCEEDED(timeHr)&&driverRunAt!=Clock::time_point{})captureTimestampLog().add(hostTicks100ns(arrival),hostTicks100ns(driverRunAt)+int64_t(sampleStart),"ds");
         const bool hasStartTime=SUCCEEDED(timeHr);
         const bool hasStopTime=timeHr==S_OK;
         if(!hasStopTime)sampleEnd=0;
