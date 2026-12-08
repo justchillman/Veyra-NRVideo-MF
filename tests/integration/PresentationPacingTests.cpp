@@ -58,9 +58,9 @@ int wmain(int argc,wchar_t** argv){
     SetEnvironmentVariableW(L"VEYRA_VERBOSE_FRAME_LOGS",screen&&!latency?L"0":L"1");
     veyra::Logger::instance().openFile((dir/L"engine.log").wstring());veyra::Logger::instance().setConsoleEnabled(false);
     if(FAILED(CoInitializeEx(nullptr,COINIT_MULTITHREADED)))return 2;
-    const bool llanoEffects=scenario==L"capture-llano-mf-effects";
+    const bool llanoEffects=scenario==L"capture-llano-mf-effects"||scenario==L"capture-llano-mf-mjpeg-effects";
     const bool llanoDsMjpeg=scenario==L"capture-llano-dshow-mjpeg";
-    const bool llanoMjpeg=scenario==L"capture-llano-mf-mjpeg"||llanoDsMjpeg;
+    const bool llanoMjpeg=scenario==L"capture-llano-mf-mjpeg"||scenario==L"capture-llano-mf-mjpeg-effects"||llanoDsMjpeg;
     const bool llanoMf=scenario==L"capture-llano-mf"||llanoEffects||llanoMjpeg;
     const bool physical=scenario==L"capture-nr"||scenario==L"capture-nr-recovery"||llanoMf;
     if(physical&&(multiplier<2||multiplier>6))return 2;

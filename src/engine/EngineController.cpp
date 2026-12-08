@@ -4529,10 +4529,12 @@ void EngineController::run(HWND window,std::wstring path,PlayerOptions options,s
                 }
                 const auto processStart=Clock::now();
                 const auto captureArrival=pkt.arrivalHost100ns?pkt.arrivalHost100ns:host100ns();
-                // A PS5 callback is a compressed AU, not a decoded video frame.
-                // Its decode baseline must not consume the entire FG lookahead
-                // budget. Still measure full ingress latency from captureArrival.
-                const auto liveInputReady=isStream&&pkt.decodedHost100ns>0?pkt.decodedHost100ns:captureArrival;
+                // Compressed MF capture, like remote streams, delivers an AU
+                // before decode. Start its FG budget when decoded pixels are
+                // ready, while retaining captureArrival for end-to-end latency.
+                // Raw MF and DirectShow capture leave decodedHost100ns unset.
+                const auto liveInputReady=(isStream||physicalCapture)&&pkt.decodedHost100ns>0?
+                    pkt.decodedHost100ns:captureArrival;
                 const auto sourceArrival=pkt.arrivalHost100ns?pkt.arrivalHost100ns:std::chrono::duration_cast<std::chrono::nanoseconds>(decodeStart.time_since_epoch()).count()/100;
                 // A skipped preview candidate breaks the temporal span the
                 // motion/NR/FG history was built on: the next processed frame

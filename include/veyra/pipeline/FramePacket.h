@@ -324,7 +324,7 @@ struct FramePacket {
     ColorDescription colorInfo;
     uint64_t sourceEpoch = 1;     // ResetCoordinator epoch at frame boundary
     int64_t arrivalHost100ns = 0; // capture callback steady_clock; 0 when unavailable
-    int64_t decodedHost100ns = 0; // actual remote decoder output; same local clock
+    int64_t decodedHost100ns = 0; // actual decoded output (remote or MF compressed); same local clock
 
     GpuTextureHandle color;       // canonical linear RGBA16F working texture
     HardwareSurfaceInput hardwareSurface; // decoded NV12/P010 surface when the

@@ -93,6 +93,10 @@ int wmain(int argc,wchar_t** argv){
         if(result!=source::SourceReadStatus::Frame)return;
         if(!frame||frame->format!=AV_PIX_FMT_P010||framePacket.pts.isUnknown()||framePacket.sequence<=previousSequence||
            (!outputs.empty()&&framePacket.pts.to100ns()<=outputs.back())){ok=false;return;}
+        const auto readHost=std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count()/100;
+        if(framePacket.arrivalHost100ns<=0||framePacket.decodedHost100ns<framePacket.arrivalHost100ns||
+           framePacket.decodedHost100ns>readHost){std::cerr<<"invalid arrival/decode host timestamps\n";ok=false;return;}
         previousSequence=framePacket.sequence;outputs.push_back(framePacket.pts.to100ns());
         sawOpen|=pipeline::hasFrameFlag(framePacket.flags,pipeline::FrameFlagBits::Open);
         sawDiscontinuity|=pipeline::hasFrameFlag(framePacket.flags,pipeline::FrameFlagBits::Discontinuity);

@@ -860,6 +860,9 @@ struct CaptureCardSource::Impl:ISampleGrabberCB {
     unsigned mfInterlaceMode=MFVideoInterlace_Unknown;
     bool externalTimeAnchored=false;double externalTimeOffset=0;
     int64_t pendingNativePts100ns=0;
+    // MF compressed samples enter before decode; keep ready time separate from
+    // arrival so scheduling can budget decode without hiding ingress latency.
+    int64_t pendingDecodedHost100ns=0;
     void deliverMfCompressed(const uint8_t* data,size_t bytes,int64_t timestamp,int64_t duration,bool discontinuity){
         if(!acceptingSamples()||!data||!bytes)return;
         if(bytes>64u*1024u*1024u){
@@ -1045,6 +1048,7 @@ struct CaptureCardSource::Impl:ISampleGrabberCB {
             if(auto* upload=pipeline::captureUploadFrame(target))upload->contentPictureId=0;
             AVFrame* decodedFrame=nullptr;bool hardware=false;
             const bool produced=decoder.decode(sample.payload.data(),sample.payload.size(),sample.exactPts!=AV_NOPTS_VALUE?sample.exactPts:int64_t(sample.time*1e7),target,&decodedFrame,hardware)&&!hardware;
+            const auto decodedAt=Clock::now();
             {
                 std::lock_guard lock(mutex);
                 if(sample.payload.capacity())returnPayload(std::move(sample.payload));
@@ -1068,7 +1072,8 @@ struct CaptureCardSource::Impl:ISampleGrabberCB {
                 pendingFrame=target;pendingIsHardware=false;
                 pendingDiscontinuity=(pending&&pendingDiscontinuity)||sample.bad;
                 pending=true;pendingTime=sample.time;pendingArrival=sample.arrival;pendingOrder=sample.order;
-                if(mfVideo)pendingNativePts100ns=sample.exactPts;
+                if(mfVideo){pendingNativePts100ns=sample.exactPts;
+                    pendingDecodedHost100ns=std::chrono::duration_cast<std::chrono::nanoseconds>(decodedAt.time_since_epoch()).count()/100;}
                 pendingDuration=captureDuration(sample.start,sample.end,sample.completeTime,nominalDuration100ns);
                 ++compressedDecoded;
                 if((compressedDecoded%600)==0)log::info("capture-decode",std::format("decoded={} errors={} queueDrops={} reorderDrops={} decodeMs={:.3f} convertMs={:.3f} workers={} backend={} (parallel MJPEG)",
@@ -1165,7 +1170,8 @@ struct CaptureCardSource::Impl:ISampleGrabberCB {
                 // different from input packet order. MF publishes monotonically
                 // numbered decoded pictures while preserving the decoded PTS.
                 pending=true;pendingTime=stamp.time;pendingArrival=stamp.arrival;pendingOrder=mfVideo?compressedDecoded+1:stamp.order;
-                if(mfVideo)pendingNativePts100ns=stamp.exactPts;
+                if(mfVideo){pendingNativePts100ns=stamp.exactPts;
+                    pendingDecodedHost100ns=std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now().time_since_epoch()).count()/100;}
                 pendingDuration=captureDuration(stamp.start,stamp.end,stamp.completeTime,nominalDuration100ns);
                 ++compressedDecoded;
                 if((compressedDecoded%600)==0)log::info("capture-decode",std::format("decoded={} errors={} queueDrops={} decodeMs={:.3f} convertMs={:.3f} backend={} (decode worker)",compressedDecoded,compressedErrors,compressedDropped,compressedDecoder.decodeMsAverage(),compressedDecoder.convertMsAverage(),compressedDecoder.backendName()));
@@ -3633,7 +3639,7 @@ SourceReadStatus CaptureCardSource::readWithWait(pipeline::FramePacket& packet,c
             log::info("capture-event",std::format("DirectShow event={} param1=0x{:X} param2=0x{:X}",
                                                    event,uint64_t(param1),uint64_t(param2)));
     }
-    double time=0;int64_t nativeTime100ns=0;uint32_t flags=0;uint64_t sequence=0;pipeline::Rational duration;AVFrame* delivered=nullptr;AVFrame* expiredHardware=nullptr;bool feedDecode=false;
+    double time=0;int64_t nativeTime100ns=0,decodedHost100ns=0;uint32_t flags=0;uint64_t sequence=0;pipeline::Rational duration;AVFrame* delivered=nullptr;AVFrame* expiredHardware=nullptr;bool feedDecode=false;
     {
         std::unique_lock lock(p.mutex);if(milliseconds)p.wake.wait_for(lock,std::chrono::milliseconds(milliseconds),[&]{return p.pending||p.callbackError||p.driverCadenceLost;});
         if(p.callbackError){if(!p.mfCompressedError.empty())error_=p.mfCompressedError;return SourceReadStatus::Error;}
@@ -3675,6 +3681,7 @@ SourceReadStatus CaptureCardSource::readWithWait(pipeline::FramePacket& packet,c
         p.pending=false;p.pendingRetained=false;
         if(p.frameEvent)ResetEvent(p.frameEvent);
         time=p.pendingTime;nativeTime100ns=p.pendingNativePts100ns;p.readArrival=p.pendingArrival;
+        if(p.mfVideo&&p.compressedPath)decodedHost100ns=p.pendingDecodedHost100ns;
         duration=p.pendingDuration;
         p.readAgeMs=std::chrono::duration<double,std::milli>(Impl::Clock::now()-p.readArrival).count();
         if(!p.sequence)flags|=static_cast<uint32_t>(pipeline::FrameFlagBits::Open);
@@ -3697,6 +3704,7 @@ SourceReadStatus CaptureCardSource::readWithWait(pipeline::FramePacket& packet,c
     delivered->pts=(p.decklink||(p.mfVideo&&p.compressedPath))?nativeTime100ns:static_cast<int64_t>(time*10000000);delivered->duration=duration.isUnknown()?0:duration.to100ns();delivered->time_base={1,10000000};packet={};packet.pts={delivered->pts,10000000};packet.duration=duration;packet.colorInfo=colorInfo;packet.sourceKind=pipeline::SourceKind::CaptureCard;packet.sequence=sequence;packet.flags=flags;packet.sourceEpoch=1;
     packet.sequence+=receivedOffset_;packet.sourceEpoch=epoch_;
     packet.arrivalHost100ns=std::chrono::duration_cast<std::chrono::nanoseconds>(p.readArrival.time_since_epoch()).count()/100;
+    packet.decodedHost100ns=decodedHost100ns;
     if(log::verboseFrameLogs())log::info("capture-read-sample",std::format("source={} arrival={} read={} width={} height={} format={}",packet.sequence,packet.arrivalHost100ns,std::chrono::duration_cast<std::chrono::nanoseconds>(Impl::Clock::now().time_since_epoch()).count()/100,delivered->width,delivered->height,delivered->format));
     *frame=delivered;p.lastFrame=Impl::Clock::now();return SourceReadStatus::Frame;
 }
