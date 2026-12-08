@@ -30,7 +30,7 @@
 
 **Veyra-NRVideo-MF 2.2.5-mf.1** · [下载和发行说明](https://github.com/justchillman/Veyra-NRVideo-MF/releases/tag/v2.2.5-mf.1)
 
-本分支新增 Media Foundation 采集（NV12、YUY2、RGB24、MJPEG；维护者在 LCC5046B 上以 1080p60 测试，未测量延迟或 CPU 占用）；不含 PS5/PS4 Remote Play 与 Xbox 串流；应用内更新已禁用，请从本仓库 Releases 手动更新；仅提供 NVIDIA 2.2.5 便携包。上游 runtime 原样包含，本分支未独立审计其再分发权利。详见 [英文说明](README.md)。
+本分支新增 Media Foundation 采集（NV12、YUY2、RGB24、MJPEG；维护者在 LCC5046B 上以 1080p60 测试，未测量延迟或 CPU 占用）；不含 PS5/PS4 Remote Play 与 Xbox 串流；应用内更新已禁用，请从本仓库 Releases 手动更新；仅提供 NVIDIA 2.2.5 便携包。实测（单卡单机，仅供参考）：4K60 下 MF NV12 的 Veyra 进程 CPU 约比 DirectShow MJPEG 低 2.6 倍（约 0.40 对 1.07 个核心），显示均为 60 fps 且无丢帧，但整机 CPU 无可测差异；4K60 下不建议使用 MF MJPEG（实测丢帧、1% low 偏低）。详见 [英文说明](README.md#measured-results-capture-backends)。上游 runtime 原样包含，本分支未独立审计其再分发权利。详见 [英文说明](README.md)。
 
 
 

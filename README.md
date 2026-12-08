@@ -91,10 +91,31 @@ This fork builds on [Likely7/Veyra-NRVideo](https://github.com/Likely7/Veyra-NRV
 - **Capture backend:** Media Foundation is the default for new selections; DirectShow remains available. If a format cannot be opened, select DirectShow manually; the backend does not silently switch.
 - **MF formats:** NV12, YUY2, RGB24 and MJPEG are the supported targets, subject to the device and driver. The maintainer reported NV12, YUY2, RGB24 and MJPEG working at 1080p60 on an LCC5046B with VFG 2x, Super Resolution, NR, AA and video denoise enabled; this is not a colour-reference, A/V-sync, latency or long-run test.
 - **Capture SDR transfer:** Auto (preserves the existing capture behaviour), sRGB, BT.709 and BT.1886 (ideal-black gamma 2.4). This setting does not apply to video files or override HDR transfer metadata.
-- **Performance:** no latency, CPU or 1% low improvement is claimed; none was measured. Frame pacing results were mixed. Behaviour varies by device and driver.
+- **Performance:** see [Measured results](#measured-results-capture-backends). No end-to-end latency improvement is claimed; it was not measured in this fork. Behaviour varies by device and driver.
 - **Updates:** in-app update checks and the launcher's update/cleanup logic are disabled so an upstream package cannot replace this fork. Update manually from this repository's Releases.
 - **Provenance:** see [MF prototype provenance](docs/MF_PROTOTYPE_PROVENANCE.md) and [release audit](docs/FORK_RELEASE_AUDIT.md).
 - **Excluded:** PS5/PS4 Remote Play and Xbox Streaming are not included in this fork. A PS5, Xbox or Switch can still be used as an HDMI capture-card source. Moonlight/Sunshine PC streaming remains available.
+
+### Measured results (capture backends)
+
+One LCC5046B on an NVIDIA RTX 4080 / 4K 60 Hz display, a console game locked at 30 fps (capture at 60 fps), **VFG 2x only** (NR/SR/AA off), Deduplicate **Fixed 60→30**, full-screen, 10 s warm-up then 60 s per run, runs interleaved. These are one machine and one card; treat them as indicative, not as a benchmark.
+
+| Capture mode | Runs | Scan-out | 1% low | Lost frames at display | Capture drops | Process CPU* |
+|---|---:|---:|---:|---:|---:|---:|
+| **2560x1440 NV12 · MF** | 3 | 59.94 fps | 59.99 | 0, 0, 0 | 0 | 1.17% |
+| 2560x1440 NV12 · DirectShow | 3 | 59.96 fps | 59.98 | 4, 1, 0 | 0 | 1.03% |
+| **3840x2160 NV12 · MF** | 7 | 59.97 fps | 60.00 | 0 | 0 | 2.0% |
+| 3840x2160 MJPEG · DirectShow | 7 | 60.00 fps | 60.00 | 0 | 0 | 5.4% |
+| 3840x2160 MJPEG · MF | 3 | 59.09 fps | 30-60 (mean 40) | 0 | 11-57 per 60 s | 13.1% |
+
+\* % of all 20 logical CPUs, test process only, measured over a ~30 s window after warm-up (1% ≈ 0.2 core).
+
+- **2K NV12:** MF and DirectShow both deliver NV12 and behave the same within noise (CPU difference ≈ 0.03 core).
+- **4K60:** the card cannot carry raw NV12 over USB 5 Gbps, so DirectShow uses MJPEG that Veyra decodes on the CPU, whereas MF NV12 uses the Windows MF path. MF NV12 used about **2.6x less CPU in the Veyra process** (≈0.40 vs ≈1.07 core) with the same 60 fps output and no drops.
+- **Whole-machine CPU was not lower:** over 4 interleaved pairs, total system CPU was 17.8% (MF NV12) vs 17.5% (DirectShow MJPEG), within run-to-run noise (15-20%). The MJPEG decode work appears to move outside the Veyra process (driver / OS); where it runs was not determined.
+- **MF MJPEG at 4K60 is not recommended:** it used the most CPU, dropped 11-57 capture frames per minute and showed a 1% low of 30 fps in 2 of 3 runs. Use MF NV12 or DirectShow MJPEG at 4K60. The cause was not investigated.
+- The "capture age" statistic from the test harness (about 33 ms MF NV12 vs 47 ms DirectShow MJPEG at 4K) uses different starting points in the two backends and is **not an end-to-end latency**. An independent PresentMon measurement on the PushFPS 4.5.9 base (not this fork) found MF NV12 about 5-11 ms lower latency than DirectShow MJPEG at 4K60; it has not been repeated on this fork.
+- Audio was off in these runs; A/V sync, colour accuracy, HDR, other cards and other GPUs are untested. Raw data and scripts: `scripts/acceptance/capture-backend-ab.py`, `scripts/acceptance/capture-thread-profile.py` and the `capture-llano-*-vfg` scenarios in `tests/integration/PresentationPacingTests.cpp` (paths in the scripts are specific to the maintainer's machine).
 
 ## Upstream base · 2.2.5
 

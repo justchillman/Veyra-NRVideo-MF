@@ -18,6 +18,14 @@ def cpu_seconds(pid):
         return v(c)+v(d)
     finally: k.CloseHandle(h)
 SEC=60; SKIP=15.0
+def sys_times():
+    a,b,c=(wintypes.FILETIME(),wintypes.FILETIME(),wintypes.FILETIME())
+    k.GetSystemTimes(ctypes.byref(a),ctypes.byref(b),ctypes.byref(c))
+    v=lambda x:((x.dwHighDateTime<<32)|x.dwLowDateTime)
+    return v(a),v(b)+v(c),v(b)   # idle, kernel+user(kernel includes idle)->handled below
+def sys_busy_pct(s0,s1):
+    idle=s1[0]-s0[0]; total=s1[1]-s0[1]
+    return 100*(1-idle/total)
 def one(tag,scenario):
     out=root/tag; out.mkdir(parents=True,exist_ok=True)
     e=os.environ.copy()
@@ -28,10 +36,11 @@ def one(tag,scenario):
 
     # sample CPU only during the measurement window: start after 12s warm-up
     time.sleep(SKIP-3)
-    cpu0=cpu_seconds(p.pid); t0=time.time()
+    cpu0=cpu_seconds(p.pid); t0=time.time(); sy0=sys_times()
     deadline=time.time()+SEC-(SKIP-3)-5
     while time.time()<deadline and p.poll() is None: time.sleep(0.5)
     cpu_pct=None
+    sy1=sys_times()
     c1=cpu_seconds(p.pid) if p.poll() is None else None
     if c1 is not None and cpu0 is not None: cpu_pct=100*(c1-cpu0)/(time.time()-t0)/(os.cpu_count() or 1)
     p.wait(timeout=180); f.close()
@@ -46,7 +55,7 @@ def one(tag,scenario):
         dropped=int(rows[-1][2])-int(rows[0][2]) if rows else None,
         received=int(rows[-1][1])-int(rows[0][1]) if rows else None,
         captureAgeMeanMs=round(statistics.mean(age),2) if age else None, captureAgeP95Ms=round(statistics.mean(p95),2) if p95 else None,
-        submitFpsMean=round(statistics.mean(sub),2) if sub else None, cpuPctOfAllThreads=round(cpu_pct,2) if cpu_pct is not None else None)
+        submitFpsMean=round(statistics.mean(sub),2) if sub else None, cpuPctOfAllThreads=round(cpu_pct,2) if cpu_pct is not None else None,systemBusyPct=round(sys_busy_pct(sy0,sy1),2))
     (out/'result.json').write_text(json.dumps(res,indent=1))
     print(json.dumps(res),flush=True)
     return res

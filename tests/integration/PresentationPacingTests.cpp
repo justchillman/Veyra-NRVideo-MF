@@ -69,18 +69,28 @@ int wmain(int argc,wchar_t** argv){
     const bool physical=scenario==L"capture-nr"||scenario==L"capture-nr-recovery"||llanoMf;
     if(physical&&(multiplier<2||multiplier>6))return 2;
     std::wstring sourcePath=argv[1];
+    // VFG-only A/B scenarios may select another mode: VEYRA_TEST_CAPTURE_MODE=<w>x<h>[:MJPEG|NV12] (60 fps).
+    unsigned wantW=2560,wantH=1440;bool wantMjpeg=llanoMjpeg;
+    if(llanoVfg){
+        wchar_t mode[64]{};
+        if(GetEnvironmentVariableW(L"VEYRA_TEST_CAPTURE_MODE",mode,64)){
+            unsigned w=0,h=0;wchar_t pixel[16]{};
+            if(swscanf_s(mode,L"%ux%u:%15ls",&w,&h,pixel,unsigned(std::size(pixel)))>=2&&w&&h){wantW=w;wantH=h;wantMjpeg=std::wstring(pixel)==L"MJPEG";}
+            else return 2;
+        }
+    }
     if(physical){
         const auto devices=veyra::source::CaptureCardSource::deviceDetails();
         const auto device=std::find_if(devices.begin(),devices.end(),[&](const auto& d){return d.name==(llanoMf?L"LCC5046B":L"VC-007PRO");});
         if(device==devices.end()){std::cout<<(llanoMf?"FAIL LCC5046B missing":"FAIL VC-007PRO missing")<<std::endl;return 3;}
         const auto formats=llanoMf&&!llanoDsMjpeg&&!llanoVfgDs?veyra::source::CaptureCardSource::mediaFoundationFormatsByPath(device->path):veyra::source::CaptureCardSource::formatsByPath(device->path);
-        const auto format=std::find_if(formats.begin(),formats.end(),[&](const auto& f){return f.supported&&!f.interlaced&&f.width==(llanoMf?2560:3840)&&f.height==(llanoMf?1440:2160)&&std::abs(f.fps-(llanoMf?60:30))<.1&&f.pixel==(llanoMjpeg?L"MJPEG":L"NV12");});
-        if(format==formats.end()){std::cout<<(llanoMf?"FAIL exact 2560x1440 60fps NV12 MF format missing":"FAIL exact 3840x2160 30fps NV12 format missing")<<std::endl;return 3;}
+        const auto format=std::find_if(formats.begin(),formats.end(),[&](const auto& f){return f.supported&&!f.interlaced&&f.width==(llanoMf?wantW:3840)&&f.height==(llanoMf?wantH:2160)&&std::abs(f.fps-(llanoMf?60:30))<.1&&f.pixel==(wantMjpeg?L"MJPEG":L"NV12");});
+        if(format==formats.end()){std::cout<<(llanoMf?"FAIL exact requested 60fps capture format missing":"FAIL exact 3840x2160 30fps NV12 format missing")<<std::endl;return 3;}
         const auto audios=veyra::source::CaptureCardSource::deviceDetails(true);
         const auto audio=std::find_if(audios.begin(),audios.end(),[](const auto& a){return a.wasapi&&a.name.find(L"HDMI (VC-007PRO)")!=std::wstring::npos;});
         const int audioMode=!llanoMf&&audio!=audios.end()?veyra::source::kCaptureAudioWasapi:veyra::source::kCaptureAudioDisabled;
         sourcePath=veyra::source::CaptureCardSource::makeCapturePath(unsigned(device-devices.begin()),*device,format->index,audioMode,!llanoMf&&audio!=audios.end()?&*audio:nullptr,0,llanoMf?60:0,llanoMf?format->key:std::wstring{});
-        std::cout<<(llanoDsMjpeg||llanoVfgDs?"capture=LCC5046B DirectShow input=2560x1440 fps=":llanoMf?"capture=LCC5046B MF input=2560x1440 fps=":"capture=VC-007PRO input=3840x2160 fps=")<<format->fps<<" inputFormat="<<(llanoMjpeg?"MJPEG":"NV12")<<" formatIndex="<<format->index<<" audioMode="<<audioMode<<" NR="<<(llanoVfg?"off":"realtime1080")<<" FG="<<(llanoMf?"VFG":"DLSS")<<multiplier<<"X SR="<<(llanoEffects?"4K SMAA=on":"off")<<std::endl;
+        std::cout<<(llanoDsMjpeg||llanoVfgDs?"capture=LCC5046B DirectShow input=":llanoMf?"capture=LCC5046B MF input=":"capture=VC-007PRO input=3840x2160 fps=")<<(llanoMf?std::to_string(wantW)+"x"+std::to_string(wantH)+" fps=":std::string{})<<format->fps<<" inputFormat="<<(wantMjpeg?"MJPEG":"NV12")<<" formatIndex="<<format->index<<" audioMode="<<audioMode<<" NR="<<(llanoVfg?"off":"realtime1080")<<" FG="<<(llanoMf?"VFG":"DLSS")<<multiplier<<"X SR="<<(llanoEffects?"4K SMAA=on":"off")<<std::endl;
     }
     const auto envText=[](const wchar_t* name){wchar_t value[64]{};return GetEnvironmentVariableW(name,value,64)?std::wstring(value):std::wstring();};
     const bool pacingFullscreen=envText(L"VEYRA_TEST_PACING_FULLSCREEN")==L"1";
