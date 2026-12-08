@@ -31,6 +31,8 @@ Item {
     }
 
     function open(key) {
+        // Console streaming is not included in this fork, including old deep links.
+        if (key === "ps5" || key === "ps5-pin" || key === "ps5-stop" || key === "xbox") return
         if (key !== "xbox") xboxHostPicker = false
         veyra.logUi("ui-dialog", "open " + key + " (was " + (host.dialog || "none") + ")")
         host.dialog = key
@@ -124,6 +126,21 @@ Item {
     Connections {
         target: veyra.updates.portable
         function onInstallationReady() { host.open("update") }
+    }
+
+    Connections {
+        target: veyra.gameSubUpdates
+        function onUpdateOffered() {
+            if (host.dialog !== "" || host.onboardingActive || sharedConfirm.shown)
+                return
+            gameSubUpdateConfirm.ask(qsTr("本地化增强插件有更新"),
+                qsTr("下载后将在下次打开 Veyra 时生效。播放器和字幕数据库保持不变。"),
+                qsTr("下载更新"), () => veyra.gameSubUpdates.download())
+        }
+    }
+    VConfirm {
+        id: gameSubUpdateConfirm
+        rejectText: qsTr("稍后")
     }
 
     Loader {

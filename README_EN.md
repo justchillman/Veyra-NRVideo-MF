@@ -26,7 +26,7 @@
 <!-- veyra-creator-and-tutorials:end -->
 
 <!-- veyra-main-pr-integration -->
-**Veyra 2.2.4** · [Download and release notes](https://github.com/Likely7/Veyra-NRVideo/releases/tag/v2.2.4)
+**Capture-focused fork based on Veyra 2.2.5** · [Upstream release notes](https://github.com/Likely7/Veyra-NRVideo/releases/tag/v2.2.5). PS5/PS4 Remote Play and Xbox Streaming are excluded; HDMI capture and Moonlight PC streaming remain available.
 
 
 The English README is now the [repository homepage](README.md).

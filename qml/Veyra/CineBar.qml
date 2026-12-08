@@ -437,15 +437,8 @@ Rectangle {
                     tip: qsTr("后退 10 秒")
                     onTapped: veyra.seekBy(-10)
                 }
-                // Live console streams use the existing transport slot for disconnect.
-                Ps5StreamStopButton {
-                    id: stopStream
-                    backend: veyra
-                    implicitWidth: 28; implicitHeight: 28; radius: 14
-                    onRequestStop: bar.requestDialog("ps5-stop")
-                }
                 BarIconBtn {
-                    visible: !stopStream.visible && bar.hasTimeline && !bar.compact && !bar.narrowWorkspace
+                    visible: bar.hasTimeline && !bar.compact && !bar.narrowWorkspace
                     glyph: "fwd10"
                     tip: qsTr("前进 10 秒")
                     onTapped: veyra.seekBy(10)
@@ -721,7 +714,7 @@ Rectangle {
                                                      disabled: !t.usable, checked: t.index === veyra.subtitlePrimary })))
             .concat([{ label: qsTr("加载外部字幕…"), icon: "import", act: "load" },
                      { sep: true }]))
-            .concat([{ label: qsTr("电台/播客字幕"), note: veyra.gameSubStatus || veyra.gameSubDatabaseName,
+            .concat([{ label: qsTr("游戏字幕增强"), note: veyra.gameSubStatus || veyra.gameSubDatabaseName,
                          checked: veyra.gameSubEnabled === true, act: "gamesub" },
                      { label: qsTr("字幕设置…"), note: qsTr("字体、字号、描边、位置、延时"), icon: "type", act: "dlg" },
                      { label: qsTr("实时翻译设置…"), note: qsTr("语音 / 画面文字实时翻译"), icon: "type", act: "translation" }])
@@ -749,7 +742,7 @@ Rectangle {
             ]
             if ((veyra.liveTranslation || null) !== null)
                 list.push({ label: qsTr("实时翻译（画面文字 / 语音）"), icon: "type", checked: veyra.liveTranslation.enabled === true, act: "translation" })
-            list.push({ label: qsTr("电台/播客字幕"), note: veyra.gameSubDatabaseName, icon: "type", checked: veyra.gameSubEnabled === true, act: "gamesub" })
+            list.push({ label: qsTr("游戏字幕增强"), note: veyra.gameSubDatabaseName, icon: "type", checked: veyra.gameSubEnabled === true, act: "gamesub" })
             list.push({ label: qsTr("设置"), icon: "settings", act: "set" })
             list.push({ sep: true })
             if (bar.fullscreen)
@@ -781,9 +774,7 @@ Rectangle {
             { label: qsTr("打开视频"), note: qsTr("MP4 · MKV · 图片"), icon: "folder", act: "file" },
             { label: qsTr("播放地址…"), note: "HTTP · HTTPS · RTSP", icon: "cast", act: "network" },
             { label: qsTr("采集卡"), note: qsTr("HDMI 采集设备"), icon: "video", act: "capture" },
-            { label: qsTr("PS5 串流"), note: qsTr("局域网串流"), icon: "gamepad", act: "ps5" },
             { label: qsTr("PC 串流"), note: qsTr("Sunshine 主机"), icon: "cast", act: "moonlight" },
-            { label: qsTr("Xbox 串流"), note: qsTr("账号登录 · 实验"), icon: "gamepad", act: "xbox" },
             { label: qsTr("屏幕捕获"), note: qsTr("窗口或显示器"), icon: "monitor", act: "screen" }
         ]
         onPicked: (i, o) => {
@@ -791,9 +782,7 @@ Rectangle {
             case "file": veyra.openFileDialog(); break
             case "network": veyra.openNetworkDialog(); break
             case "capture": veyra.openCaptureDialog(); break
-            case "ps5": veyra.openPs5Dialog(); break
             case "moonlight": veyra.openMoonlightDialog(); break
-            case "xbox": veyra.openXboxDialog(); break
             case "screen": veyra.openScreenCaptureDialog(); break
             }
         }

@@ -39,20 +39,22 @@ Item {
             if (fixture.Window.window) fixture.Window.window.requestActivate()
         }
 
-        function test_capture_and_xbox() {
+        function test_capture_and_moonlight() {
             shell.show()
             shell.requestActivate()
             tryVerify(() => testWindowKeys.focused(shell))
             const capture = findChild(page, "home-source-capture")
-            const xbox = findChild(page, "home-source-xbox")
-            verify(!!capture && !!xbox)
-            verify(capture.activeFocusOnTab && xbox.activeFocusOnTab)
+            const moonlight = findChild(page, "home-source-moonlight")
+            verify(!!capture && !!moonlight)
+            verify(!findChild(page, "home-source-ps5"))
+            verify(!findChild(page, "home-source-xbox"))
+            verify(capture.activeFocusOnTab && moonlight.activeFocusOnTab)
             capture.forceActiveFocus()
             verify(testWindowKeys.press(Qt.Key_Space))
             compare(veyra.homeOpenAction, "capture")
-            xbox.forceActiveFocus()
+            moonlight.forceActiveFocus()
             verify(testWindowKeys.press(Qt.Key_Return))
-            compare(veyra.homeOpenAction, "xbox")
+            compare(veyra.homeOpenAction, "moonlight")
         }
     }
 }
