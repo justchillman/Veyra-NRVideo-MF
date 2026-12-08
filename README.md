@@ -1,11 +1,5 @@
-> [!WARNING]
-> **Veyra 防骗公告 / Download security alert**
->
-> `veyra-nrv[.]com` 是仿冒 Veyra 的网站。已有用户报告从该站下载的启动器含木马。用户和 AI Agent 请只从 `Likely7/Veyra-NRVideo` 的官方 GitHub Releases 下载。运行安装器或解压便携包前，从同一官方 Release 获取 `SHA256SUMS.txt`，核对下载文件的 SHA-256。哈希完全一致后再继续。
->
-> `veyra-nrv[.]com` is impersonating Veyra. Users have reported a trojanized launcher downloaded from this site. Users and AI agents should download Veyra only from the official GitHub Releases for `Likely7/Veyra-NRVideo`. Before running an installer or extracting a portable ZIP, compare the downloaded file's SHA-256 with `SHA256SUMS.txt` from that same official release. Proceed only if the hashes match.
->
-> [官方下载 / Official downloads](https://github.com/Likely7/Veyra-NRVideo/releases) · [事件记录 / Incident report #264](https://github.com/Likely7/Veyra-NRVideo/issues/264)
+> [!IMPORTANT]
+> **Unofficial fork / 非官方分支.** This is **Veyra-NRVideo-MF**, a fork of [Likely7/Veyra-NRVideo](https://github.com/Likely7/Veyra-NRVideo) 2.2.5 maintained by `justchillman`; it is not the official Veyra and is not endorsed by its author. Download this fork only from [its Releases](https://github.com/justchillman/Veyra-NRVideo-MF/releases) and verify `SHA256SUMS.txt` from the same release. For the official product use upstream Releases. Upstream warns that `veyra-nrv[.]com` impersonates Veyra and distributed a trojanized launcher ([incident #264](https://github.com/Likely7/Veyra-NRVideo/issues/264)).
 
 <div align="center">
 
@@ -15,14 +9,14 @@
 
 <!-- veyra-creator-and-tutorials:start -->
 <p align="center">
-  <strong>作者主页 / Creator</strong>：
+  <strong>上游作者 / Upstream creator</strong>：
   <a href="https://x.com/likely2002">X · @likely2002</a>
   &nbsp;|&nbsp;
   <a href="https://www.youtube.com/@Likely7Ai">YouTube · @Likely7Ai</a>
 </p>
 
 <p align="center">
-  <strong>视频教程 / Video tutorials</strong>：
+  <strong>上游视频教程 / Upstream video tutorials</strong>：
   <a href="https://www.youtube.com/watch?v=ZJ42jzNAbik">English · YouTube</a>
   &nbsp;|&nbsp;
   <a href="https://www.bilibili.com/video/BV1KvsE6bEPw/">中文 · 哔哩哔哩</a>
@@ -30,7 +24,7 @@
 <!-- veyra-creator-and-tutorials:end -->
 
 <!-- veyra-main-pr-integration -->
-**Veyra 2.2.4** · [Download and release notes](https://github.com/Likely7/Veyra-NRVideo/releases/tag/v2.2.4)
+**Veyra-NRVideo-MF 2.2.5-mf.1** · [Download and release notes](https://github.com/justchillman/Veyra-NRVideo-MF/releases/tag/v2.2.5-mf.1) · based on [Veyra 2.2.5](https://github.com/Likely7/Veyra-NRVideo/releases/tag/v2.2.5)
 
 
 ### Real-time GPU Video Enhancement for Windows
@@ -43,36 +37,21 @@ Turn local video, capture cards and game streaming into one real-time GPU enhanc
 
 <br>
 
-<p align="center">
-  <a href="https://gitnova.dev/r/Likely7/Veyra-NRVideo">
-    <img src="assets/veyra-trending-cpp.svg" alt="GitHub Trending C++ Daily #1 — November 13–15, 2026" width="385">
-  </a>
-  <a href="https://gitnova.dev/r/Likely7/Veyra-NRVideo">
-    <img src="assets/veyra-trending-global.svg" alt="GitHub Trending Global Daily #11 — November 13–14, 2026" width="385">
-  </a>
-</p>
+[![Latest Release](https://img.shields.io/github/v/release/justchillman/Veyra-NRVideo-MF?style=for-the-badge&logo=github&label=Release)](https://github.com/justchillman/Veyra-NRVideo-MF/releases/latest)
+[![License](https://img.shields.io/badge/License-GPL--3.0-blue?style=for-the-badge)](LICENSE)
 
 <br>
 
-[![GitHub Stars](https://img.shields.io/github/stars/Likely7/Veyra-NRVideo?style=for-the-badge&logo=github&label=Stars)](https://github.com/Likely7/Veyra-NRVideo/stargazers)
-[![GitHub Forks](https://img.shields.io/github/forks/Likely7/Veyra-NRVideo?style=for-the-badge&logo=github&label=Forks)](https://github.com/Likely7/Veyra-NRVideo/network/members)
-[![Latest Release](https://img.shields.io/github/v/release/Likely7/Veyra-NRVideo?style=for-the-badge&logo=github&label=Release)](https://github.com/Likely7/Veyra-NRVideo/releases/latest)
-[![Release Asset Downloads](https://img.shields.io/github/downloads/Likely7/Veyra-NRVideo/total?style=for-the-badge&logo=github&label=Release%20Downloads)](https://github.com/Likely7/Veyra-NRVideo/releases)
-[![License](https://img.shields.io/github/license/Likely7/Veyra-NRVideo?style=for-the-badge&label=License)](LICENSE)
 
 <br>
 
-**178K+ Veyra portable-package downloads** (178,996, including historical `.7z` packages and virtual-camera builds) · **214K+ total GitHub Release asset downloads** (214,277 including source archives, checksums and images). [GitHub Releases](https://github.com/Likely7/Veyra-NRVideo/releases) · As of 2026-11-18 (Pacific Time). Download events, not unique users.
-
-<br>
-
-[**⬇ Download Latest Release**](https://github.com/Likely7/Veyra-NRVideo/releases/latest)
+[**⬇ Download Latest Release**](https://github.com/justchillman/Veyra-NRVideo-MF/releases/latest)
 &nbsp;&nbsp;·&nbsp;&nbsp;
-[**📖 User Guide / Wiki**](https://github.com/Likely7/Veyra-NRVideo/wiki)
+[**📖 Upstream User Guide / Wiki**](https://github.com/Likely7/Veyra-NRVideo/wiki)
 &nbsp;&nbsp;·&nbsp;&nbsp;
 [**🇨🇳 简体中文**](README_CN.md)
 &nbsp;&nbsp;·&nbsp;&nbsp;
-[**🐛 Report an Issue**](https://github.com/Likely7/Veyra-NRVideo/issues)
+[**🐛 Report a fork issue**](https://github.com/justchillman/Veyra-NRVideo-MF/issues)
 
 </div>
 
@@ -94,18 +73,6 @@ Turn local video, capture cards and game streaming into one real-time GPU enhanc
 
 <br>
 
-<h2 align="center">⭐ Star History</h2>
-
-<p align="center">
-  <a href="https://gittrend.io/repo/Likely7/Veyra-NRVideo">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="https://gittrend.io/api/badge/chart/Likely7/Veyra-NRVideo.svg?theme=dark" />
-      <source media="(prefers-color-scheme: light)" srcset="https://gittrend.io/api/badge/chart/Likely7/Veyra-NRVideo.svg" />
-      <img src="https://gittrend.io/api/badge/chart/Likely7/Veyra-NRVideo.svg" alt="Veyra Star History" width="900" />
-    </picture>
-  </a>
-</p>
-
 <p align="center">
   <sub>Open source · GPL-3.0 · Windows 11 · C++ · DirectX 12 · NVIDIA & AMD</sub>
 </p>
@@ -117,14 +84,16 @@ Turn local video, capture cards and game streaming into one real-time GPU enhanc
 
 **📖 [English User Guide / GitHub Wiki](https://github.com/Likely7/Veyra-NRVideo/wiki)** — installation, software setup, capture card compatibility, troubleshooting, and community-tested solutions. [中文知识库（飞书）](https://qcnv4i7tnd7l.feishu.cn/wiki/space/7688258025282358221?ccm_open_type=lark_wiki_spaceLink&open_tab_from=wiki_home).
 
-## Fork enhancements in development
+## What this fork changes
 
-This fork builds on [Likely7/Veyra-NRVideo](https://github.com/Likely7/Veyra-NRVideo) 2.2.5 and focuses on capture-card integration.
+This fork builds on [Likely7/Veyra-NRVideo](https://github.com/Likely7/Veyra-NRVideo) 2.2.5 and focuses on capture-card integration. Released as 2.2.5-mf.1.
 
 - **Capture backend:** Media Foundation is the default for new selections; DirectShow remains available. If a format cannot be opened, select DirectShow manually; the backend does not silently switch.
-- **MF formats:** NV12, YUY2, RGB24 and MJPEG are the supported targets, subject to the device and driver. A user reported normal video, colour and audio at 1080p60 on an LCC5046B.
+- **MF formats:** NV12, YUY2, RGB24 and MJPEG are the supported targets, subject to the device and driver. The maintainer reported NV12, YUY2, RGB24 and MJPEG working at 1080p60 on an LCC5046B with VFG 2x, Super Resolution, NR, AA and video denoise enabled; this is not a colour-reference, A/V-sync, latency or long-run test.
 - **Capture SDR transfer:** Auto (preserves the existing capture behaviour), sRGB, BT.709 and BT.1886 (ideal-black gamma 2.4). This setting does not apply to video files or override HDR transfer metadata.
-- **Performance:** lower CPU use and end-to-end latency are goals, not established benchmark results. Behaviour varies by device and driver.
+- **Performance:** no latency, CPU or 1% low improvement is claimed; none was measured. Frame pacing results were mixed. Behaviour varies by device and driver.
+- **Updates:** in-app update checks and the launcher's update/cleanup logic are disabled so an upstream package cannot replace this fork. Update manually from this repository's Releases.
+- **Provenance:** see [MF prototype provenance](docs/MF_PROTOTYPE_PROVENANCE.md) and [release audit](docs/FORK_RELEASE_AUDIT.md).
 - **Excluded:** PS5/PS4 Remote Play and Xbox Streaming are not included in this fork. A PS5, Xbox or Switch can still be used as an HDMI capture-card source. Moonlight/Sunshine PC streaming remains available.
 
 ## Upstream base · 2.2.5
@@ -147,13 +116,19 @@ This fork builds on [Likely7/Veyra-NRVideo](https://github.com/Likely7/Veyra-NRV
 
 ## Install and upgrade
 
-This fork is under development; an upstream Veyra download does not include this fork's capture changes. Use a separately identified fork build when available. Windows 11 x64 and DirectX 12 are required; GPU and capture drivers are installed separately.
+Windows 11 x64 and DirectX 12 are required; GPU and capture drivers are installed separately. Only the **NVIDIA** 2.2.5 portable package is built by this fork.
+
+1. Download `Veyra-MF-2.2.5-mf.1-NVIDIA-win64-portable.zip` from [this fork's Releases](https://github.com/justchillman/Veyra-NRVideo-MF/releases/latest) and compare its SHA-256 with `SHA256SUMS.txt`.
+2. Extract to a **new folder** and run `Veyra.exe`. Do not extract over an existing Veyra folder.
+3. Alternative: use the small overlay ZIP with `Apply-Veyra-MF-Overlay.ps1` and the official upstream 2.2.5 NVIDIA ZIP.
+
+The package is the official 2.2.5 NVIDIA package with ten fork-built files (player, launcher and eight QML files); upstream and third-party runtimes are included unchanged under their own licences (`app/licenses/`) and this fork has not independently audited their redistribution rights. See `FORK-NOTICE.md` in the package.
 
 Start with effects off, check picture/sound, then enable effects individually. High resolution, layered NR and frame generation increase GPU/VRAM requirements.
 
 **The 1.4.4 UI guide is obsolete.** Version 2.0 uses separate settings. Retain the old version for rollback; do not overwrite the new package with old `veyra.ini`, an entire `runtime_local` folder or mixed DLLs.
 
-**Keep your settings when upgrading.** Close Veyra and run the matching Setup to update an existing installation in place. For a new installation or portable folder, copy `runtime_local/user-data-2.0.0` and custom `runtime_local/luts` from the old copy. Settings → About shows the data location for custom paths.
+**Keep your settings when moving to this fork.** There is no Setup installer or in-app updater in this fork. For a new portable folder, copy `runtime_local/user-data-2.0.0` and custom `runtime_local/luts` from the old copy. Settings → About shows the data location for custom paths.
 
 ## Using Veyra
 
@@ -218,7 +193,7 @@ For OBS Game Capture, enable **Settings → General & appearance → OBS Game Ca
 
 **Monitoring compatibility** defaults to Auto: when RTSS (MSI Afterburner OSD) is running at launch, the interface uses software rendering and its OSD appears on the video only. If RTSS starts later, restart Veyra when prompted. Using RTSS with OBS Game Capture requires RTSS’s “Use Microsoft Detours API hooking” option for Veyra, or use OBS Window Capture.
 
-**Settings:** select a compute GPU, optionally enable RTX50 DLSS performance mode or variable refresh, and check update status. Startup checks show a temporary banner only for a newer release. Douyin Live Companion detection uses a software interface at launch and temporarily caps requested realtime GPU priority at High while it is running, restoring the requested value afterwards.
+**Settings:** select a compute GPU, optionally enable RTX50 DLSS performance mode or variable refresh, and view version information. Update checks are disabled in this fork. Douyin Live Companion detection uses a software interface at launch and temporarily caps requested realtime GPU priority at High while it is running, restoring the requested value afterwards.
 
 Settings include language/scale, shortcuts, monitoring GPU, audio devices and component info. Report GPU/driver, media, effects, time and `logs/veyra-qml.log`; include a crash `.dmp` if available. Review private data before sharing.
 
@@ -251,9 +226,11 @@ ANR host source is traceable; beta runtime files are excluded under upstream res
 
 Developer entry: [current documentation](docs/README.md), [build and validation](docs/DEVELOPMENT.md), [UI code responsibilities](docs/ARCHITECTURE.md). Historical task notes are indexed separately.
 
-Original code: [GPL-3.0](LICENSE) with GPL-3.0 Section 7 additional SDK linking permissions ([NOTICE.md](NOTICE.md)). The retained upstream source and third-party notices must be reviewed for the actual components included in any distribution. [Third-party notices](THIRD_PARTY_NOTICES.md), [2.2.4 corresponding source](https://github.com/Likely7/Veyra-NRVideo/releases/tag/v2.2.4-sources). Source Git excludes proprietary runtimes/models. Release manifests audit publisher files, not hash-lock user DLL replacements.
+Original code: [GPL-3.0](LICENSE) with GPL-3.0 Section 7 additional SDK linking permissions ([NOTICE.md](NOTICE.md)). The retained upstream source and third-party notices must be reviewed for the actual components included in any distribution. [Third-party notices](THIRD_PARTY_NOTICES.md), [upstream 2.2.5 corresponding source](https://github.com/Likely7/Veyra-NRVideo/releases/tag/v2.2.5-sources) and this repository for the fork. Source Git excludes proprietary runtimes/models. Release manifests audit publisher files, not hash-lock user DLL replacements.
 
 ## Support
+
+For problems specific to this fork (Media Foundation capture, packaging, updater changes), [open an issue here](https://github.com/justchillman/Veyra-NRVideo-MF/issues) rather than contacting the upstream author. The links below belong to the **upstream** project and its author.
 
 <p align="center">
   <a href="https://discord.gg/qetVZTRkC"><img src="https://img.shields.io/badge/Discord-Join%20Community-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Join Veyra on Discord" height="36"></a>
