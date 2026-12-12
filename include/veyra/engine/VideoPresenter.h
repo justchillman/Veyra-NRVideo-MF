@@ -25,6 +25,7 @@ namespace veyra::gfx { class D3D12DeviceContext; class CommandSlotRing; }
 namespace veyra::pipeline { class EnhanceGraph; }
 namespace veyra::sink { struct RgbaImage; }
 namespace veyra::engine {
+class AdvancedPreviewPass;
 class VideoPresenter {
 public:
     // Live recording hook; the object must outlive every present() call.
@@ -33,12 +34,14 @@ public:
     void setDisplayStates(DisplayStateService* states){displayStates_=states;}
     // Shared display overlay mailboxes (subtitles + GameSub HUD); must outlive the presenter.
     void setOverlays(OverlayStack* overlays){overlays_=overlays;}
-    ~VideoPresenter(){close();}
+    VideoPresenter();
+    ~VideoPresenter();
     // mediaClockPaced: the owner already waits on a media clock before each
     // source (file playback). Retained for diagnostics; XeLL low latency must
     // stay enabled or the provider refuses generation (result -15).
     struct PreparedOpening {
         pipeline::GraphicsPass blit;
+        std::array<Microsoft::WRL::ComPtr<ID3D12PipelineState>,2> scalingBlit;
         pipeline::ComputePass motion;
         std::array<Microsoft::WRL::ComPtr<ID3D12Resource>,2> motionTextures;
         pipeline::ComputePass amdObjectDepth;
@@ -222,7 +225,9 @@ private:
     gfx::PresentSink sink_;
     bool ensureAdaptivePasses(gfx::D3D12DeviceContext&,pipeline::EnhanceGraph&);
     pipeline::GraphicsPass pass_;
+    std::unique_ptr<AdvancedPreviewPass> advancedPreview_;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> adaptiveBlit_;
+    std::array<Microsoft::WRL::ComPtr<ID3D12PipelineState>,2> scalingBlit_;
     pipeline::ComputePass adaptiveMotionPass_;
     bool adaptivePassesAttempted_=false;
     pipeline::ComputePass presentMotionPass_;

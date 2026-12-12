@@ -385,7 +385,18 @@ public:
     void observeHdrCoverage(bool on){hdrCoverageObserved_=on;}
     void previewView(PreviewView view){if(!std::isfinite(view.zoom)||!std::isfinite(view.centerX)||!std::isfinite(view.centerY)||!std::isfinite(view.displayAspect)||view.displayAspect<0||view.mode<0||view.mode>PreviewView::kAdaptiveWideMode)return;std::lock_guard lock(mutex_);view.zoom=std::clamp(view.zoom,.05f,64.0f);view.adaptivePreservation=std::clamp(view.adaptivePreservation,0,100);view.adaptiveZoom=std::clamp(view.adaptiveZoom,0,15);if(view.displayAspect==0)view.displayAspect=previewView_.displayAspect;view.rotationDegrees=previewView_.rotationDegrees;view.userQuarterTurns=previewView_.userQuarterTurns;previewView_=view;}
     bool rotatePreviewClockwise(uint64_t session){std::lock_guard lock(mutex_);if(session!=snapshot_.sessionId||(!snapshot_.running&&!snapshot_.image))return false;previewView_.rotateClockwise();return true;}
-    PreviewView previewView()const{std::lock_guard lock(mutex_);return previewView_;}
+    void setPresentationUpscaler(PresentationUpscaler mode,unsigned strength){
+        std::lock_guard lock(mutex_);
+        presentationUpscaler_=strength?mode:PresentationUpscaler::Legacy;
+        presentationUpscalerStrength_=std::min(strength,kMaxUpscalerStrength);
+    }
+    PreviewView previewView()const{
+        std::lock_guard lock(mutex_);
+        auto view=previewView_;
+        view.upscaler=comparisonMode_||snapshot_.presentationProviderOwned?PresentationUpscaler::Legacy:presentationUpscaler_;
+        view.upscalerStrength=view.upscaler==PresentationUpscaler::Legacy?kDefaultUpscalerStrength:presentationUpscalerStrength_;
+        return view;
+    }
     void setVolume(float gain,bool mute);
     // Local capture monitoring only. Recording takes PCM before this gain.
     void setCaptureAudioMonitoring(bool enabled);
@@ -470,6 +481,8 @@ private:
     std::shared_ptr<source::MoonlightSessionSource> activeMoonlight_;
     std::shared_ptr<source::IXboxSource> activeXbox_;
     PreviewView previewView_;
+    PresentationUpscaler presentationUpscaler_=PresentationUpscaler::Legacy;
+    unsigned presentationUpscalerStrength_=kDefaultUpscalerStrength;
     std::wstring savePath_;
     uint64_t saveRevision_=0;
     sink::HdrScreenshotMode saveHdrMode_=sink::HdrScreenshotMode::AutoSdr;

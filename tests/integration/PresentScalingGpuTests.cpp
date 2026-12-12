@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include "veyra/engine/PreviewView.h"
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -302,10 +303,10 @@ struct Gpu {
     HANDLE event = nullptr;
     uint64_t fenceValue = 0;
     ComPtr<ID3D12RootSignature> root;
-    ComPtr<ID3D12PipelineState> pso, adaptivePso;
+    ComPtr<ID3D12PipelineState> pso, adaptivePso, scalingPso, adaptiveScalingPso;
     ComPtr<ID3D12DescriptorHeap> srvHeap, rtvHeap;
     ComPtr<ID3D12QueryHeap> queries;
-    ComPtr<ID3D12Resource> queryReadback;
+    ComPtr<ID3D12Resource> queryReadback, doviConstants;
     std::string adapterName;
 
     ~Gpu()
@@ -317,7 +318,9 @@ struct Gpu {
     {
         const auto vs = readFile(shaderDir / L"PresentBlit_vs.dxil"), ps = readFile(shaderDir / L"PresentBlit_ps.dxil");
         const auto adaptivePs = readFile(shaderDir / L"PresentAdaptive_ps.dxil");
-        if (vs.empty() || ps.empty() || adaptivePs.empty()) {
+        const auto scalingPs = readFile(shaderDir / L"PresentScaling_ps.dxil");
+        const auto adaptiveScalingPs = readFile(shaderDir / L"PresentAdaptiveScaling_ps.dxil");
+        if (vs.empty() || ps.empty() || adaptivePs.empty() || scalingPs.empty() || adaptiveScalingPs.empty()) {
             std::printf("shaders not found in %s\n", narrow(shaderDir.wstring()).c_str());
             return false;
         }
@@ -341,8 +344,7 @@ struct Gpu {
         if (FAILED(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)))) return false;
         event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
 
-        // Same layout as pipeline::GraphicsPass: 16 root constants at b0, one
-        // SRV table at t0, a static linear clamp sampler at s0.
+        // Match the present pass ABI, including the unused Dolby Vision CBV.
         D3D12_DESCRIPTOR_RANGE1 range{};
         range.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
         range.NumDescriptors = 1;
@@ -352,17 +354,20 @@ struct Gpu {
         sampler.AddressU = sampler.AddressV = sampler.AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
         sampler.ComparisonFunc = D3D12_COMPARISON_FUNC_NEVER;
         sampler.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
-        D3D12_ROOT_PARAMETER1 params[2]{};
+        D3D12_ROOT_PARAMETER1 params[3]{};
         params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
         params[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
-        params[0].Constants.Num32BitValues = 16;
+        params[0].Constants.Num32BitValues = 20;
         params[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
         params[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
         params[1].DescriptorTable.NumDescriptorRanges = 1;
         params[1].DescriptorTable.pDescriptorRanges = &range;
+        params[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
+        params[2].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+        params[2].Descriptor.ShaderRegister = 1;
         D3D12_VERSIONED_ROOT_SIGNATURE_DESC rd{};
         rd.Version = D3D_ROOT_SIGNATURE_VERSION_1_1;
-        rd.Desc_1_1.NumParameters = 2;
+        rd.Desc_1_1.NumParameters = 3;
         rd.Desc_1_1.pParameters = params;
         rd.Desc_1_1.NumStaticSamplers = 1;
         rd.Desc_1_1.pStaticSamplers = &sampler;
@@ -384,6 +389,10 @@ struct Gpu {
         if (FAILED(device->CreateGraphicsPipelineState(&pd, IID_PPV_ARGS(&pso)))) return false;
         pd.PS = {adaptivePs.data(), adaptivePs.size()};
         if (FAILED(device->CreateGraphicsPipelineState(&pd, IID_PPV_ARGS(&adaptivePso)))) return false;
+        pd.PS = {scalingPs.data(), scalingPs.size()};
+        if (FAILED(device->CreateGraphicsPipelineState(&pd, IID_PPV_ARGS(&scalingPso)))) return false;
+        pd.PS = {adaptiveScalingPs.data(), adaptiveScalingPs.size()};
+        if (FAILED(device->CreateGraphicsPipelineState(&pd, IID_PPV_ARGS(&adaptiveScalingPso)))) return false;
         D3D12_DESCRIPTOR_HEAP_DESC hd{};
         hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
         hd.NumDescriptors = 1;
@@ -397,7 +406,13 @@ struct Gpu {
         qh.Count = 2;
         if (FAILED(device->CreateQueryHeap(&qh, IID_PPV_ARGS(&queries)))) return false;
         queryReadback = buffer(16, D3D12_HEAP_TYPE_READBACK);
-        return queryReadback != nullptr;
+        constexpr UINT64 doviSize=1536; // (65 + 17 + 1) float4, rounded to 256
+        doviConstants = buffer(doviSize,D3D12_HEAP_TYPE_UPLOAD);
+        void* zeros=nullptr;
+        if (!queryReadback || !doviConstants || FAILED(doviConstants->Map(0,nullptr,&zeros))) return false;
+        std::memset(zeros,0,doviSize);
+        doviConstants->Unmap(0,nullptr);
+        return true;
     }
 
     void execute()
@@ -493,7 +508,8 @@ struct Gpu {
     }
 
     // Records `draws` blits exactly as VideoPresenter sets them up.
-    void record(ID3D12Resource* src, ID3D12Resource* target, const View& v, float flags, int draws, bool timed)
+    void record(ID3D12Resource* src, ID3D12Resource* target, const View& v, float flags, int draws, bool timed,
+                uint32_t postSrGrid=0)
     {
         D3D12_SHADER_RESOURCE_VIEW_DESC sd{};
         sd.Format = kFormat;
@@ -513,13 +529,18 @@ struct Gpu {
         ID3D12DescriptorHeap* heaps[] = {srvHeap.Get()};
         list->SetDescriptorHeaps(1, heaps);
         list->SetGraphicsRootSignature(root.Get());
-        list->SetPipelineState(v.widthRatio != 1.0f ? adaptivePso.Get() : pso.Get());
+        const bool custom=(unsigned(flags)&(7u<<11))!=0;
+        list->SetPipelineState(v.widthRatio != 1.0f
+            ? (custom ? adaptiveScalingPso.Get() : adaptivePso.Get())
+            : (custom ? scalingPso.Get() : pso.Get()));
         const double fit = std::min(v.dstW / v.renderW, v.dstH / v.renderH);
-        const float constants[16] = {float(v.renderW), float(v.renderH), flags, float(1.0 / fit),
-                                     float(v.dstW), float(v.dstH), float(v.cx), float(v.cy),
-                                     0, 0, 203, 0, 0, 0, v.widthRatio, 0};
-        list->SetGraphicsRoot32BitConstants(0, 16, constants, 0);
+        float constants[20] = {float(v.renderW), float(v.renderH), flags, float(1.0 / fit),
+                               float(v.dstW), float(v.dstH), float(v.cx), float(v.cy),
+                               0, 0, 203, 0, 0, 0, v.widthRatio, 0};
+        std::memcpy(&constants[19],&postSrGrid,sizeof(postSrGrid));
+        list->SetGraphicsRoot32BitConstants(0, 20, constants, 0);
         list->SetGraphicsRootDescriptorTable(1, srvHeap->GetGPUDescriptorHandleForHeapStart());
+        list->SetGraphicsRootConstantBufferView(2,doviConstants->GetGPUVirtualAddress());
         list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         if (timed) list->EndQuery(queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 0);
         for (int i = 0; i < draws; ++i) list->DrawInstanced(3, 1, 0, 0);
@@ -529,10 +550,10 @@ struct Gpu {
         }
     }
 
-    Image render(ID3D12Resource* src, const View& v, float flags)
+    Image render(ID3D12Resource* src, const View& v, float flags, uint32_t postSrGrid=0)
     {
         auto target = texture(v.dstW, v.dstH, true);
-        record(src, target.Get(), v, flags, 1, false);
+        record(src, target.Get(), v, flags, 1, false, postSrGrid);
         const auto desc = target->GetDesc();
         D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp{};
         UINT rows = 0;
@@ -737,6 +758,143 @@ void runChecks(Gpu& gpu)
     quality(1920, 1080, 3840, 2160, 1.2);
 }
 
+void runScalingFilterChecks(Gpu& gpu)
+{
+    using namespace veyra::engine;
+    const Image source = noise(16, 12, 342);
+    auto tex = gpu.upload(source);
+    const View fit{27, 19, 27, 19};
+    const View shrink{13, 9, 13, 9};
+    const View oneToOne{16, 12, 16, 12};
+    const auto legacy = gpu.render(tex.Get(), fit, kFineFlags);
+    const auto reduced = gpu.render(tex.Get(), shrink, kFineFlags);
+    std::vector<Image> results;
+    for (const auto name : {"sgsr", "bcas", "anime4k", "xbr", "sharp-bilinear", "integer", "nearest"}) {
+        const auto mode = parsePresentationUpscaler(name);
+        const float flags = kFineFlags + float(presentationUpscalerFlags(mode));
+        if (mode == PresentationUpscaler::Integer) continue; // exercises snapped geometry below
+        auto image = gpu.render(tex.Get(), fit, flags);
+        check(!image.px.empty() && std::all_of(image.px.begin(), image.px.end(), [](float x) { return std::isfinite(x); }),
+              std::string(name) + " finite fractional upscaling");
+        check(image.px != legacy.px && std::none_of(results.begin(), results.end(), [&](const Image& other) { return other.px == image.px; }),
+              std::string(name) + " distinct filter");
+        check(gpu.render(tex.Get(), shrink, flags).px == reduced.px && gpu.render(tex.Get(), oneToOne, flags).px == source.px,
+              std::string(name) + " uses legacy downsampling and 1:1 sampling");
+        results.push_back(std::move(image));
+    }
+    const auto& nearest = results.back();
+    bool exact = !nearest.px.empty();
+    for (int y = 0; exact && y < nearest.h; ++y) {
+        for (int x = 0; x < nearest.w; ++x) {
+            const double u=(x+.5)*16/27,v=(y+.5)*12/19;
+            bool match=false;
+            // Texture phase rounds on either side of an exact boundary.
+            for (int yy=int(v-1e-6); yy<=int(v+1e-6); ++yy)
+                for (int xx=int(u-1e-6); xx<=int(u+1e-6); ++xx) {
+                    bool pixel=true;
+                    for(int c=0;c<4;++c)pixel &= nearest.at(x,y,c)==source.at(xx,yy,c);
+                    match |= pixel;
+                }
+            exact &= match;
+        }
+    }
+    check(exact, "nearest selects source texels exactly");
+
+    PreviewView integer;
+    integer.upscaler = PresentationUpscaler::Integer;
+    integer.rotationDegrees = 90;
+    const auto [rw,rh] = integer.renderedSize(29,35,16,12);
+    const auto [cx,cy] = integer.renderedCenter(29,35,16,12);
+    const View snapped{29,35,rw,rh,cx,cy};
+    const auto image = gpu.render(tex.Get(), snapped, float((1 << 6) + presentationUpscalerFlags(integer.upscaler)));
+    const auto rotated = quarterTurn(source);
+    exact = !image.px.empty() && rw == 24 && rh == 32;
+    for (int y = 0; exact && y < image.h; ++y) {
+        for (int x = 0; x < image.w; ++x) {
+            for (int c = 0; c < 4; ++c) {
+                const float expected = (x>=2 && x<26 && y>=1 && y<33)
+                    ? rotated.at((x-2)/2,(y-1)/2,c) : (c==3 ? 1.0f : 0.0f);
+                exact &= image.at(x,y,c) == expected;
+            }
+        }
+    }
+    const auto [sx,sy] = integer.displayPoint(0,1,29,35,16,12);
+    const auto [u,v] = integer.sourcePoint(sx,sy,29,35,16,12);
+    check(exact && std::abs(sx-2)<1e-5f && std::abs(sy-1)<1e-5f && std::abs(u)<1e-5f && std::abs(v-1)<1e-5f,
+          "integer 2x blocks, odd letterboxing, rotation and coordinate mapping");
+    integer.mode=3;
+    check(integer.integerScale(29,35,16,12)==0 && parsePresentationUpscaler("unknown")==PresentationUpscaler::Legacy,
+          "integer stretch and unknown filter fall back");
+    PreviewView wheel;
+    wheel.upscaler=PresentationUpscaler::Integer;
+    const auto [oldU,oldV]=wheel.sourcePoint(1000,550,2560,1440,1920,1080);
+    wheel.wheel(-1,1000,550,2560,1440,1920,1080);
+    const auto [zoomW,zoomH]=wheel.renderedSize(2560,1440,1920,1080);
+    const auto [newU,newV]=wheel.sourcePoint(1000,550,2560,1440,1920,1080);
+    check(std::abs(zoomW-1600)<0.01f && std::abs(zoomH-900)<0.01f &&
+          std::abs(newU-oldU)<1e-6f && std::abs(newV-oldV)<1e-6f,
+          "wheel zoom starts at displayed integer extent and preserves cursor anchor");
+
+    const View adaptive{40,32,40,32,.5,.5,1.25f};
+    check(gpu.render(tex.Get(),adaptive,kFineFlags+float(presentationUpscalerFlags(PresentationUpscaler::Sgsr))).px !=
+          gpu.render(tex.Get(),adaptive,kFineFlags).px, "adaptive scaling shader selects SGSR");
+}
+
+void runPostSrChecks(Gpu& gpu)
+{
+    using namespace veyra::engine;
+    // Same 3:2 upscale as 1440p -> 4K, then an exact fit to the 4K display.
+    const auto source=noise(36,24,823);
+    const auto tex=gpu.upload(source);
+    const View native{36,24,36,24}, smaller{18,12,18,12};
+    constexpr uint32_t preSr=24|(16<<16);
+    std::vector<Image> rendered;
+    for(const auto name:{"sgsr","bcas","anime4k","xbr","sharp-bilinear","integer","nearest"}){
+        const auto mode=parsePresentationUpscaler(name);
+        const float flags=kFineFlags+float(presentationUpscalerFlags(mode));
+        const auto image=gpu.render(tex.Get(),native,flags,preSr);
+        const bool distinct=std::none_of(rendered.begin(),rendered.end(),[&](const Image& other){return image.px==other.px;});
+        const bool opaque=std::all_of(image.px.begin(),image.px.end(),[](float x){return std::isfinite(x);});
+        check(opaque && distinct && image.px!=source.px && gpu.render(tex.Get(),native,flags).px==source.px,
+              std::string(name)+" selects a distinct post-SR filter at 1:1 without changing ordinary 1:1");
+        const auto atStrength=[&](unsigned value){
+            return gpu.render(tex.Get(),native,kFineFlags+float(presentationUpscalerFlags(mode,value)),preSr);
+        };
+        const auto half=atStrength(50), twice=atStrength(200);
+        bool mixed=half.px.size()==source.px.size()&&twice.px.size()==source.px.size();
+        for(size_t i=0;mixed&&i<source.px.size();++i){
+            const float base=source.px[i],filtered=image.px[i];
+            const float expected=std::clamp(2*filtered-base,std::min(0.0f,filtered),std::max(1.0f,filtered));
+            mixed=std::abs(half.px[i]-(base+filtered)*0.5f)<0.002f&&std::abs(twice.px[i]-expected)<0.003f;
+        }
+        check(mixed&&atStrength(0).px==source.px&&half.px!=image.px&&twice.px!=image.px,
+              std::string(name)+" post-SR intensity at 0/50/100/200%");
+        if(mode==PresentationUpscaler::Integer){
+            bool blocks=true;
+            for(int y=0;y<source.h;++y)for(int x=0;x<source.w;++x)for(int c=0;c<4;++c)
+                blocks &= image.at(x,y,c)==image.at(x&~1,y&~1,c);
+            check(blocks,"post-SR Integer emits exact 2x2 blocks");
+        }else{
+            check(gpu.render(tex.Get(),smaller,flags,preSr).px==gpu.render(tex.Get(),smaller,kFineFlags).px,
+                  std::string(name)+" keeps legacy downscaling when the window is smaller than the pre-SR grid");
+        }
+        rendered.push_back(image);
+    }
+    check(gpu.render(tex.Get(),native,kFineFlags,preSr).px==source.px,"post-SR switch off is texel exact");
+}
+
+void timeScalingFilters(Gpu& gpu)
+{
+    using namespace veyra::engine;
+    auto texture=gpu.upload(zonePlate(1920,1080));
+    const View v{3840,2160,3840,2160};
+    std::printf("  scale-filter 1080p->4K legacy high %.3f ms\n",gpu.time(texture.Get(),v,kFineFlags,40));
+    for (const auto name : {"sgsr", "bcas", "anime4k", "xbr", "sharp-bilinear", "integer", "nearest"}) {
+        const auto flags=kFineFlags+float(presentationUpscalerFlags(parsePresentationUpscaler(name)));
+        std::printf("  scale-filter 1080p->4K %s %.3f ms\n",name,gpu.time(texture.Get(),v,flags,40));
+    }
+}
+
 void runTiming(Gpu& gpu)
 {
     struct Case { int sw, sh, dw, dh; };
@@ -816,11 +974,13 @@ int wmain(int argc, wchar_t** argv)
 {
     fs::path shaderDir = executableDirectory() / L"shaders", image, outDir;
     UINT adapter = 0;
+    bool filtersOnly = false;
     std::vector<std::pair<int, int>> sizes;
     for (int i = 1; i < argc; ++i) {
         const std::wstring arg = argv[i];
         const bool hasValue = i + 1 < argc;
-        if (arg == L"--shader-dir" && hasValue) shaderDir = argv[++i];
+        if (arg == L"--filters-only") filtersOnly = true;
+        else if (arg == L"--shader-dir" && hasValue) shaderDir = argv[++i];
         else if (arg == L"--adapter" && hasValue) adapter = UINT(std::wcstoul(argv[++i], nullptr, 10));
         else if (arg == L"--image" && hasValue) image = argv[++i];
         else if (arg == L"--out" && hasValue) outDir = argv[++i];
@@ -836,9 +996,14 @@ int wmain(int argc, wchar_t** argv)
     }
     std::printf("adapter: %s\nshaders: %s\n", gpu.adapterName.c_str(), narrow(shaderDir.wstring()).c_str());
     if (!image.empty()) return imageMode(gpu, image, outDir.empty() ? fs::path(L".") : outDir, sizes);
-    runChecks(gpu);
-    runTiming(gpu);
-    runAdaptiveChecks(gpu);
+    runScalingFilterChecks(gpu);
+    runPostSrChecks(gpu);
+    timeScalingFilters(gpu);
+    if (!filtersOnly) {
+        runChecks(gpu);
+        runTiming(gpu);
+        runAdaptiveChecks(gpu);
+    }
     std::printf("%s: %d failure(s)\n", failures ? "FAILED" : "PASSED", failures);
     return failures ? 1 : 0;
 }

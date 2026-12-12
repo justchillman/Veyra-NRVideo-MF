@@ -1,4 +1,5 @@
 #include "veyra/engine/VideoPresenter.h"
+#include "AdvancedPreviewPass.h"
 #include "veyra/engine/DoviCurveAdapter.h" // custom: Dolby Vision level 1 -> curve
 #include "veyra/diagnostics/PresentCallTrace.h"
 #include "veyra/engine/PresentationGeometry.h"
@@ -110,7 +111,17 @@ bool createPresentationPasses(gfx::D3D12DeviceContext& ctx,pipeline::EnhanceGrap
     // Comparison references follow it, including VFG through 8X.
     if(!pipeline::loadShaderBytes("PresentBlit_vs.dxil",vs)||!pipeline::loadShaderBytes("PresentBlit_ps.dxil",ps)||
        !opening.blit.create(ctx.device(),vs,ps,pipeline::kOutputPoolSlots+8,graph.outputFormat(),20,true))return false;
-    if(!xess)return true;
+    if(!xess){
+        // Optional PSOs are created during opening, not on the frame path.
+        // Keeping the original PSOs separate also keeps the Off path unchanged.
+        const char* variants[]={"PresentScaling_ps.dxil","PresentAdaptiveScaling_ps.dxil"};
+        for(unsigned i=0;i<std::size(variants);++i){
+            if(!pipeline::loadShaderBytes(variants[i],ps)||
+               !opening.blit.createPipelineState(ctx.device(),vs,ps,graph.outputFormat(),opening.scalingBlit[i]))
+                log::warn("present",std::format("{} unavailable; using legacy scaling",variants[i]));
+        }
+        return true;
+    }
     std::vector<uint8_t> cs;
     auto& motion=opening.motion;
     if(!pipeline::loadShaderBytes("PresentMotion.dxil",cs)||!motion.create(ctx.device(),cs,4,1,1,16))return false;
@@ -127,6 +138,9 @@ bool createPresentationPasses(gfx::D3D12DeviceContext& ctx,pipeline::EnhanceGrap
     return createXeSSGuideTextures(ctx,graph,opening,false);
 }
 }
+
+VideoPresenter::VideoPresenter()=default;
+VideoPresenter::~VideoPresenter(){close();}
 
 bool VideoPresenter::ensureAdaptivePasses(gfx::D3D12DeviceContext& ctx,pipeline::EnhanceGraph& graph){
     if(adaptivePassesAttempted_)return bool(adaptiveBlit_);
@@ -241,6 +255,8 @@ bool VideoPresenter::open(gfx::D3D12DeviceContext& ctx,HWND window,pipeline::Enh
     if(!prepared&&!createPresentationPasses(ctx,graph,direct,sink_.xess()!=nullptr))return false;
     auto& opening=prepared?*prepared:direct;
     pass_=std::move(opening.blit);
+    advancedPreview_.reset();
+    scalingBlit_=std::move(opening.scalingBlit);
     // Allocate the expansion table with the chain so the b1 root CBV is always
     // valid when the blit binds it.
     if(!ensureDoviTable(ctx.device()))return false;
@@ -524,10 +540,23 @@ bool VideoPresenter::presentImpl(gfx::D3D12DeviceContext& ctx,gfx::CommandSlotRi
     const bool windowChanging=GetPropW(window_,L"Veyra.InteractiveMove")||GetPropW(window_,L"Veyra.DpiTransition")||
         (marked&&GetPropW(marked,L"Veyra.InteractiveMove"));
     if(prepareOnly&&(windowChanging||targetWidth!=sink_.width()||targetHeight!=sink_.height()))return false;
+    // Comparison surfaces use different encodings; provider-owned surfaces
+    // are consumed by XeSS FG. Neither path opts into the custom sampler.
+    if(!view.upscalerStrength||comparison||sink_.xess()||(graph.hdrOutput()&&isSdrOnlyUpscaler(view.upscaler)))
+        view.upscaler=PresentationUpscaler::Legacy;
     view=filmPixelAlignedView(window_,rc.right,rc.bottom,graph.workWidth(),graph.workHeight(),view);
+    if(view.upscaler==PresentationUpscaler::Integer&&
+       view.integerScale(float(rc.right),float(rc.bottom),float(graph.workWidth()),float(graph.workHeight()))<1)
+        view.upscaler=PresentationUpscaler::Legacy;
     float widthRatio=view.adaptiveWidthRatio(float(rc.right),float(rc.bottom),float(graph.workWidth()),float(graph.workHeight()));
     if(widthRatio!=1.0f&&!ensureAdaptivePasses(ctx,graph)){view.mode=0;widthRatio=1.0f;}
-    auto* blitState=widthRatio!=1.0f?adaptiveBlit_.Get():pass_.pso.Get();
+    const auto& scalingBlit=scalingBlit_[widthRatio!=1.0f?1:0];
+    // Missing optional shader: keep Integer's layout (shared with the UI and
+    // subtitle rasterizer), but use the standard sampling on that rectangle.
+    const auto advancedFilter=isAdvancedUpscaler(view.upscaler)?view.upscaler:PresentationUpscaler::Legacy;
+    const auto samplingFilter=scalingBlit&&advancedFilter==PresentationUpscaler::Legacy?view.upscaler:PresentationUpscaler::Legacy;
+    auto* blitState=samplingFilter!=PresentationUpscaler::Legacy?scalingBlit.Get():
+        widthRatio!=1.0f?adaptiveBlit_.Get():pass_.pso.Get();
     auto hdrBaseline=graph.hdrCurve();
     const auto& metadataBaseline=graph.hdrMetadata();
     const bool needsDisplayPeak=hdrBaseline.enabled||(metadataBaseline.enabled&&
@@ -798,7 +827,20 @@ bool VideoPresenter::presentImpl(gfx::D3D12DeviceContext& ctx,gfx::CommandSlotRi
     const float ditherFlag=(graph.hdrOutput()&&p7Frame)?512.0f:0.0f;   // 256 is the alpha round trip in 2.1.6
     const auto srcDesc=source->GetDesc();
     const auto bbDesc=bb->GetDesc();
-    const bool fastCopy1to1=!copyBeforePresent_&&!sink_.xess()&&!comparison&&
+    // Source-sized reconstruction is optional and only requested when AI SR
+    // actually enlarged the working texture. Use raw root constant bits for
+    // both dimensions; the legacy PSO does not read this slot.
+    const unsigned inputW=graph.sourceWidth(), inputH=graph.sourceHeight();
+    const unsigned postSrGrid=samplingFilter!=PresentationUpscaler::Legacy&&graph.srEnabled()&&
+        inputW>0&&inputW<=65535&&inputH>0&&inputH<=65535&&
+        inputW<graph.workWidth()&&inputH<graph.workHeight() ? (inputH<<16)|inputW : 0;
+    AdvancedPreviewPass::Draw advanced;
+    if(advancedFilter!=PresentationUpscaler::Legacy){
+        if(!advancedPreview_)advancedPreview_=std::make_unique<AdvancedPreviewPass>();
+        advanced=advancedPreview_->record(ctx.device(),list,commandSlot,source,graph.outputFormat(),
+            advancedFilter,std::min(inputW,graph.workWidth()),std::min(inputH,graph.workHeight()),widthRatio!=1.0f);
+    }
+    const bool fastCopy1to1=!advanced&&!postSrGrid&&!copyBeforePresent_&&!sink_.xess()&&!comparison&&
         widthRatio==1.0f&&view.quarterTurns()==0&&view.zoom==1.0f&&view.centerX==0.5f&&view.centerY==0.5f&&
         uint32_t(rc.right)==graph.workWidth()&&uint32_t(rc.bottom)==graph.workHeight()&&
         sink_.bufferWidth()==graph.workWidth()&&sink_.bufferHeight()==graph.workHeight()&&
@@ -856,7 +898,12 @@ bool VideoPresenter::presentImpl(gfx::D3D12DeviceContext& ctx,gfx::CommandSlotRi
     // coordinates so that the onscreen image keeps its aspect throughout.
     D3D12_VIEWPORT viewport{0,0,float(sink_.bufferWidth()),float(sink_.bufferHeight()),0,1};
     D3D12_RECT rect{0,0,LONG(sink_.bufferWidth()),LONG(sink_.bufferHeight())};list->RSSetViewports(1,&viewport);list->RSSetScissorRects(1,&rect);
-    list->SetDescriptorHeaps(1,heaps);list->SetGraphicsRootSignature(pass_.rootSig.Get());list->SetPipelineState(blitState);
+    const auto& drawPass=advanced?*advanced.pass:pass_;
+    ID3D12DescriptorHeap* drawHeaps[]={drawPass.heap.Get()};
+    list->SetDescriptorHeaps(1,drawHeaps);list->SetGraphicsRootSignature(drawPass.rootSig.Get());
+    list->SetPipelineState(advanced?advanced.pso:blitState);
+    pipeline::StateTracker advancedState;
+    if(advanced)advancedState.transition(list,advanced.result,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
     const float rotationFlags=float(view.quarterTurns()<<6);
     const float samplingFlags=((graph.highQualityPresentation()&&highQualityScaling_)?2.0f:0.0f)+rotationFlags;
     // PresentBlit uses a contain mapping. Cancel its fit so these dimensions
@@ -874,9 +921,11 @@ bool VideoPresenter::presentImpl(gfx::D3D12DeviceContext& ctx,gfx::CommandSlotRi
     // The reconstruction produces 12 bits and the swapchain takes 10, and the hardware
     // truncates on resolve, which leaves banding in smooth gradients. A sub-LSB offset
     // turns that step into noise the eye averages away.
-    mainFlags=samplingFlags+curveFlag+(curveFlag&&graph.hdr10Output()?36.0f:0.0f)+ditherFlag;
+    mainFlags=samplingFlags+curveFlag+(curveFlag&&graph.hdr10Output()?36.0f:0.0f)+ditherFlag+
+        float(presentationUpscalerFlags(samplingFilter,view.upscalerStrength));
+    const auto [renderCx,renderCy]=view.renderedCenter(float(rc.right),float(rc.bottom),float(graph.workWidth()),float(graph.workHeight()));
     dims[0]=renderW;dims[1]=renderH;dims[2]=mainFlags;dims[3]=inverseFit;
-    dims[4]=float(rc.right);dims[5]=float(rc.bottom);dims[6]=view.centerX;dims[7]=view.centerY;
+    dims[4]=float(rc.right);dims[5]=float(rc.bottom);dims[6]=renderCx;dims[7]=renderCy;
     // The blit sees the per-frame curve when Dolby Vision follow is on; every
     // other frame (and every non-DV source) passes the user's settings through.
     dims[8]=float(effective.shadowLiftEv100)/100.0f;
@@ -926,7 +975,9 @@ bool VideoPresenter::presentImpl(gfx::D3D12DeviceContext& ctx,gfx::CommandSlotRi
     // producing samples (not yet issued, failed, or a different curve scope) the
     // guard cannot have tripped, so allow.
     dims[18]=(doviExpansionActive&&doviGuardOverflow_==0)?1.0f:0.0f;
-    dims[19]=0.0f;
+    // D3D12 copies these root constants as bits, not floating-point values.
+    if(advanced)dims[19]=float(view.upscalerStrength)*(advanced.residual?1.0f:-1.0f);
+    else std::memcpy(&dims[19],&postSrGrid,sizeof(postSrGrid));
     if(traceDovi){
         // Gated trace: proves the per-frame curve reached the blit constants.
         // Throttled like the source-side dovi-probe so a long file stays small.
@@ -950,8 +1001,10 @@ bool VideoPresenter::presentImpl(gfx::D3D12DeviceContext& ctx,gfx::CommandSlotRi
     // Custom (2026-12-01): the expansion table is a root CBV at b1, so it is bound
     // next to the constants rather than through the descriptor heap.
     if(doviTable_)list->SetGraphicsRootConstantBufferView(2,doviTable_->GetGPUVirtualAddress()+UINT64(doviTableBound_)*kDoviTableSlotBytes);
-    list->SetGraphicsRootDescriptorTable(1,{pass_.heap->GetGPUDescriptorHandleForHeapStart().ptr+size_t(slot+(generated?2:0))*pass_.increment});
+    list->SetGraphicsRootDescriptorTable(1,advanced?advanced.srv:D3D12_GPU_DESCRIPTOR_HANDLE{
+        pass_.heap->GetGPUDescriptorHandleForHeapStart().ptr+size_t(slot+(generated?2:0))*pass_.increment});
     list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);list->DrawInstanced(3,1,0,0);
+    if(advanced)advancedState.transition(list,advanced.result,D3D12_RESOURCE_STATE_COMMON);
     // The probe must run whenever something consumes it, not only while the
     // statistics panel is open.
     //
@@ -1492,6 +1545,8 @@ void VideoPresenter::close(){
     peakHistogram_.Reset();peakHistogramReadback_.Reset();contentPeak_.reset();contentPeakNits_=0.0;contentPeakKnown_=false;contentPeakLoggedNits_=0.0;contentPeakSkippedLogged_=false;doviGuardOverflow_=0;doviGuardSamples_=0;
     probeStats_.Reset();probeReadback_.Reset();probeCpuViews_.Reset();probePass_={};probePending_=false;probeFailed_=false;probeNext_={};probeCurve_={};probeIdentity_={};liveCoverage_={};pass_={};frameStats_.resetPass();overlayCompositor_.reset();boundComparisonRefs_={};
     adaptiveBlit_.Reset();adaptiveMotionPass_={};adaptivePassesAttempted_=false;
+    scalingBlit_={};
+    advancedPreview_.reset();
     presentMotionPass_={};presentMotion_={};previousXessWidth_=previousXessHeight_=0;
     amdObjectDepthPass_={};amdObjectDepth_={};amdObjectDepthEnabled_=false;amdObjectDepthView_=-1;
     presentationRing_.shutdown();presentationFence_.Reset();presentationQueue_.Reset();

@@ -25,6 +25,8 @@ def main():
     ap.add_argument("--player", type=Path, required=True)
     ap.add_argument("--launcher", type=Path, required=True)
     ap.add_argument("--repo", type=Path, required=True)
+    ap.add_argument("--built-shaders", type=Path, required=True,
+                    help="Directory of DXIL files from the same build as --player")
     ap.add_argument("--commit", required=True)
     ap.add_argument("--version", required=True)
     ap.add_argument("--out", type=Path, required=True)
@@ -34,23 +36,41 @@ def main():
     sources = {"app/veyra_qml_ui.exe": a.player, "Veyra.exe": a.launcher}
     for name in QML:
         sources[f"app/qml/Veyra/{name}.qml"] = a.repo / "qml/Veyra" / f"{name}.qml"
+    shaders = sorted(a.built_shaders.rglob("*.dxil"))
+    required = {"PresentScaling_ps.dxil", "PresentAdaptiveScaling_ps.dxil",
+                "PresentAdvanced_ps.dxil", "PresentAdaptiveAdvanced_ps.dxil"}
+    required.update(f"AdvancedAnime4K{i}.dxil" for i in range(8))
+    required.update(f"AdvancedScaleFx{i}.dxil" for i in range(5))
+    required.update(f"AdvancedRetro2x{i}.dxil" for i in range(5))
+    required.add("AdvancedXbrz0.dxil")
+    if not required.issubset({p.relative_to(a.built_shaders).as_posix() for p in shaders}):
+        raise SystemExit("incomplete scaling shader set")
+    for shader in shaders:
+        sources[f"app/shaders/{shader.relative_to(a.built_shaders).as_posix()}"] = shader
+    sources.update({"app/THIRD_PARTY_NOTICES.md": a.repo / "THIRD_PARTY_NOTICES.md",
+                    "app/docs/PRESENTATION_SCALING_FILTERS.md": a.repo / "docs/PRESENTATION_SCALING_FILTERS.md"})
     rows = []
     with zipfile.ZipFile(a.donor) as z:
+        donor_entries = set(z.namelist())
         for rel, src in sorted(sources.items()):
             if not src.is_file():
                 raise SystemExit(f"missing input: {src}")
-            replaces = sha(z.read(f"{ROOT}/{rel}"))
-            rows.append({"path": rel, "size": src.stat().st_size, "sha256": sha(src), "replaces": replaces})
+            original = f"{ROOT}/{rel}"
+            replaces = sha(z.read(original)) if original in donor_entries else None
+            digest = sha(src)
+            if replaces != digest:
+                rows.append({"path": rel, "size": src.stat().st_size, "sha256": digest, "replaces": replaces})
     manifest = {"schema": 1, "forkVersion": a.version, "sourceCommit": a.commit,
                 "baseArchiveName": f"{ROOT}.zip", "baseArchiveSha256": DONOR, "baseRootFolder": ROOT, "files": rows}
     if a.out.exists():
         raise SystemExit("output exists")
     stage = a.out.with_suffix(".stage")
     shutil.rmtree(stage, ignore_errors=True)
-    for rel, src in sources.items():
+    for row in rows:
+        rel = row["path"]
         t = stage / "files" / rel
         t.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src, t)
+        shutil.copy2(sources[rel], t)
     here = Path(__file__).resolve().parent
     shutil.copy2(here / "Apply-Veyra-MF-Overlay.ps1", stage / "Apply-Veyra-MF-Overlay.ps1")
     shutil.copy2(here / "FORK-NOTICE.md", stage / "FORK-NOTICE.md")

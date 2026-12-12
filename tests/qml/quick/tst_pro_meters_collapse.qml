@@ -84,6 +84,7 @@ Item {
         property bool sourceActive: true
         property bool hasSource: true
         property bool paused: false
+        property bool presentationOwned: false
         property bool recording: false
         property bool fgEnabled: true
         property bool srEnabled: false
@@ -151,6 +152,55 @@ Item {
             page.onboardingActive = false
             diagSpy.clear()
             wait(30)
+        }
+
+        function test_quality_scaling_selection_survives_toggle() {
+            const card = findChild(page, "list-display-upscaling")
+            const select = findChild(page, "list-display-upscaler")
+            const strength = findChild(page, "list-display-upscaler-strength")
+            verify(card)
+            verify(select)
+            verify(strength)
+            compare(strength.from, 0)
+            compare(strength.to, 200)
+            compare(strength.value, 100)
+            compare(card.on, false)
+            compare(select.options.map(option => option.id).join(","),
+                    "sgsr,bcas,anime4k,xbr,sharp-bilinear,integer,nearest,anime4k-restore-cnn-s,anime4k-upscale-cnn-s,xbrz,scalefx,hq2x,lq2x,super-eagle,super-2xsai,2xsai")
+            compare(select.value, "Sharp Bilinear")
+            card.toggled(true)
+            compare(card.on, true)
+            strength.commitValue(150)
+            select.picked("integer")
+            compare(select.value, "Integer")
+            compare(strength.value, 100)
+            strength.commitValue(0)
+            compare(strength.value, 0)
+            select.picked("sharp-bilinear")
+            compare(strength.value, 150)
+            select.picked("integer")
+            compare(strength.value, 0)
+            strength.commitValue(200)
+            card.toggled(false)
+            compare(card.on, false)
+            compare(backend.preferences.presentationUpscaler, "integer")
+            card.toggled(true)
+            compare(card.summary, "Integer · 200%")
+            backend.presentationOwned = true
+            verify(card.summary !== "Integer · 200%")
+            backend.presentationOwned = false
+            card.toggled(false)
+            backend.setPreference("presentationUpscaler", "sharp-bilinear")
+            backend.setPreference("presentationUpscalerStrength.sharp-bilinear", 100)
+            backend.setPreference("presentationUpscalerStrength.integer", 100)
+            select.picked("anime4k-restore-cnn-s")
+            compare(strength.value, 100)
+            strength.commitValue(125)
+            select.picked("xbrz")
+            compare(strength.value, 100)
+            select.picked("anime4k-restore-cnn-s")
+            compare(strength.value, 125)
+            select.picked("sharp-bilinear")
         }
 
         function test_toggle_collapse_preserves_orbs_and_expands_video() {

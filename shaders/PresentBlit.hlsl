@@ -9,6 +9,9 @@
 #include "PresentationAdaptiveWidth.hlsli"
 #endif
 Texture2D<float4> sourceTex : register(t0);
+#ifdef VEYRA_ADVANCED_PREVIEW
+Texture2D<float4> advancedTex : register(t1);
+#endif
 
 cbuffer PresentBlitConstants : register(b0)
 {
@@ -26,7 +29,7 @@ cbuffer PresentBlitConstants : register(b0)
     // Custom: the per-pixel Dolby Vision expansion's two nits values. Kept in their
     // own float4 because curve1.z carries the adaptive width ratio (a 2.2.2 feature)
     // and the expansion still needs both the master peak and its ceiling.
-    float4 extras;  // x=DV master peak nits, y=DV expansion ceiling nits (0 while off)
+    float4 extras;  // xyz=DV peak/ceiling/verdict, w=packed pre-SR input extent (optional)
 };
 
 // Custom (完整 B): Dolby Vision per-pixel highlight expansion.
@@ -233,6 +236,9 @@ float3 HdrCurve(float3 nits, float4 c0, float4 c1)
 }
 
 SamplerState linearClamp : register(s0);
+#ifdef VEYRA_SCALING_FILTERS
+#include "ScalingFilters.hlsli"
+#endif
 
 struct VSOut
 {
@@ -430,6 +436,57 @@ float4 psMain(VSOut input) : SV_Target
     const float2 p=uv*size-0.5;
     const float2 dx=ddx(p),dy=ddy(p);
     if(outside)return float4(0,0,0,(flags&256)?0:1);
+#ifdef VEYRA_SCALING_FILTERS
+    // Source texels per output pixel (rotation may swap the axes). Filter IDs
+    // occupy bits 11–13; zero leaves the original high/fast sampling intact.
+    const float2 scale=max(abs(dx),abs(dy));
+    const int2 last=int2(width,height)-1;
+    uint filter=(flags>>11)&7;
+    const bool upscale=all(scale<1.001)&&any(scale<0.999);
+    // Once SR reaches the display grid, use a lower-frequency reconstruction
+    // grid on the already enhanced texture so changing filters still matters.
+    const uint postSr=asuint(extras.w);
+    float2 filterSize=size;
+    bool virtualGrid=false;
+    if(filter!=0&&!upscale&&postSr!=0){
+        float2 grid=float2(postSr&65535,postSr>>16);
+        if(filter==6){
+            // Integer keeps the existing display rectangle. When that rect is
+            // 1:1, reconstruct legal 2x blocks from the processed image.
+            grid=all((uint2(width,height)&1)==0)&&all(abs(scale-1.0)<0.001)? size*0.5 : size;
+        }
+        const float2 gridScale=scale*grid/size;
+        virtualGrid=all(grid>=1.0)&&all(grid<size)&&all(gridScale<1.001)&&any(gridScale<0.999);
+        if(virtualGrid)filterSize=grid;
+    }
+    if(filter!=6&&!upscale&&!virtualGrid)filter=0;
+    const float2 filterScale=scale*filterSize/size;
+    const uint amount=(flags>>14)&255; // zero encodes the original 100%
+    float4 baseline=0.0;
+    // Don't sample a second time on the default 100% filter path.
+    [branch] if(filter==0||amount!=0){
+        if(flags&2)baseline=all(scale<1.001)?MagnifySample(p,last):MinifySample(p,max(scale,1.0),size);
+        else baseline=sourceTex.SampleLevel(linearClamp,uv,0);
+    }
+    float4 color;
+    [branch] if(filter==0)color=baseline;
+    else if(filter==1)color=ScalingSgsr(sourceTex,linearClamp,uv,filterSize,virtualGrid);
+    else if(filter==2)color=ScalingBcas(sourceTex,linearClamp,uv,filterSize,dx/size,dy/size);
+    else if(filter==3)color=ScalingAnime4K(sourceTex,linearClamp,uv,filterSize);
+    else if(filter==4)color=ScalingXbr(sourceTex,linearClamp,uv,filterSize,max(max(filterScale.x,filterScale.y),1e-6),virtualGrid);
+    else if(filter==5)color=ScalingSharpBilinear(sourceTex,linearClamp,uv,filterSize,filterScale,virtualGrid);
+    else color=ScalingPoint(sourceTex,linearClamp,int2(floor(uv*filterSize)),filterSize,virtualGrid);
+    [branch] if(filter!=0&&amount!=0){
+        const float strength=min(amount-1,200u)*0.01;
+        // Allow existing scRGB excursion, but never extrapolate it further;
+        // do not extrapolate alpha. SDR/PQ stay bounded at the code limits.
+        const float3 lo=min(0.0,min(baseline.rgb,color.rgb));
+        const float3 hi=max(1.0,max(baseline.rgb,color.rgb));
+        color.rgb=strength<=1.0 ? lerp(baseline.rgb,color.rgb,strength) :
+            clamp(lerp(baseline.rgb,color.rgb,strength),lo,hi);
+        color.a=lerp(baseline.a,color.a,min(strength,1.0));
+    }
+#else
     float4 color;
     if(flags&2){
         // Source texels per output pixel along each source axis (a quarter turn
@@ -438,6 +495,20 @@ float4 psMain(VSOut input) : SV_Target
         const int2 last=int2(width,height)-1;
         color=all(scale<1.001)?MagnifySample(p,last):MinifySample(p,max(scale,1.0),size);
     }else color=sourceTex.SampleLevel(linearClamp,uv,0);
+#endif
+#ifdef VEYRA_ADVANCED_PREVIEW
+    // Positive strength: signed CNN residual. Negative strength: absolute
+    // pixel-art result. Preserve source alpha and do all this before transfer.
+    const float strength=abs(extras.w)*0.01;
+    [branch] if(extras.w>0){
+        color.rgb=saturate(color.rgb+advancedTex.SampleLevel(linearClamp,uv,0).rgb*strength);
+    }else if(extras.w<0){
+        uint aw,ah;advancedTex.GetDimensions(aw,ah);
+        const int2 extent=int2(aw,ah);
+        const float3 pixel=advancedTex.Load(int3(clamp(int2(floor(uv*extent)),0,extent-1),0)).rgb;
+        color.rgb=saturate(lerp(color.rgb,pixel,strength));
+    }
+#endif
     if((flags&256)&&color.a>1e-6)color.rgb/=color.a;
     if(flags&32)color.rgb=HdrDecodePq(color.rgb);
     if(flags&8)color.rgb*=203.0/80.0; // SDR comparison white in an HDR output.

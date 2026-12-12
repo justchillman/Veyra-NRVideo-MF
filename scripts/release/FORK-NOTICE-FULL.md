@@ -5,8 +5,9 @@ This is an **unofficial fork** of [Likely7/Veyra-NRVideo](https://github.com/Lik
 endorsed by the upstream author.
 
 ## Contents and licences
-Apart from the ten files listed in `OVERLAY-MANIFEST.json` (player, launcher, 8 QML files,
-built from this fork), every file is byte-identical to the official upstream 2.2.5 NVIDIA ZIP
+Apart from the files listed in `OVERLAY-MANIFEST.json` (fork player, launcher, QML,
+shaders and notices) and the package notices/inventory, the payload is carried over
+from the official upstream 2.2.5 NVIDIA ZIP
 (SHA-256 `33570e6958582fc73304f470ec5e0d1b88c1d7225cb042a5ee521b286eca5e4e`).
 Upstream and third-party runtimes (NVIDIA, Microsoft DirectML/ONNX, Qt, FFmpeg, libdovi,
 Moonlight and others) are redistributed unchanged under their own licences, which remain
@@ -20,6 +21,8 @@ and the affected files will be removed.
 - PS5/PS4 Remote Play and Xbox streaming are not built.
 - Upstream in-app update/launcher cleanup disabled; update manually from this repository.
 - Fix: non-ASCII media paths opened from the command line.
+- Preview scaling: 16 filters with independent strength, including Anime4K CNN and retro filters.
+  See `app/docs/PRESENTATION_SCALING_FILTERS.md` and `app/THIRD_PARTY_NOTICES.md`.
 
 ## Known limits
 - Maintainer tested on one LCC5046B card at 1080p60 (the four formats) with an earlier

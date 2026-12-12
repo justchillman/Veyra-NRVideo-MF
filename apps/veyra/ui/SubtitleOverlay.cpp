@@ -122,6 +122,22 @@ bool SubtitleRasterizer::renderToDib(int width, int height, UINT dpi,
     const UINT effectiveDpi = dpi ? dpi : 96u;
     const RECT rect{0, 0, width, height};
     auto signature = signatureOf(lines, view, rect) + std::format(L"/dpi{}", effectiveDpi);
+    struct FilmArea { double width, height, left, top; };
+    const auto filmArea = [&](double vw, double vh) -> FilmArea {
+        const auto& preview=view.preview;
+        const float cw=float(width), ch=float(height), iw=float(vw), ih=float(vh);
+        if(preview.integerScale(cw,ch,iw,ih)>=1){
+            const auto [w,h]=preview.renderedSize(cw,ch,iw,ih);
+            const auto [cx,cy]=preview.renderedCenter(cw,ch,iw,ih);
+            return {w,h,width*.5-cx*w,height*.5-cy*h};
+        }
+        const double fit=std::min(width/vw,height/vh)*preview.zoom;
+        return {vw*fit,vh*fit,width*.5-preview.centerX*vw*fit,height*.5-preview.centerY*vh*fit};
+    };
+    if(view.preview.integerScale(float(width),float(height),float(view.videoWidth),float(view.videoHeight))>=1){
+        const auto film=filmArea(view.videoWidth,view.videoHeight);
+        signature+=std::format(L"/integer/{}/{}/{}/{}",film.width,film.height,film.left,film.top);
+    }
     GameSubBand gameBand;
     if (view.gameSub) {
         gameBand = gameSubBand(view.preview, float(width), float(height), float(view.videoWidth), float(view.videoHeight),
@@ -140,10 +156,9 @@ bool SubtitleRasterizer::renderToDib(int width, int height, UINT dpi,
         if (!renderer->prepare(line.ass)) continue;
         const double vw = view.videoWidth > 0 ? view.videoWidth : width;
         const double vh = view.videoHeight > 0 ? view.videoHeight : height;
-        const double fit = std::min(width / vw, height / vh) * view.preview.zoom;
-        const int frameW = int(std::lround(vw * fit)), frameH = int(std::lround(vh * fit));
-        const int ox = int(std::lround(width * .5 - view.preview.centerX * vw * fit));
-        const int oy = int(std::lround(height * .5 - view.preview.centerY * vh * fit));
+        const auto film=filmArea(vw,vh);
+        const int frameW=int(std::lround(film.width)), frameH=int(std::lround(film.height));
+        const int ox=int(std::lround(film.left)), oy=int(std::lround(film.top));
         const int change = renderer->render(int64_t(std::llround(line.assTimeMs)), frameW, frameH, int(vw), int(vh), view.scale);
         if (change > 0) ++assGeneration_;
         signature += std::format(L"/ass{}:{}:{}x{}@{},{}#{}", line.secondary ? 1 : 0, change >= 0, frameW, frameH, ox, oy, assGeneration_);
@@ -226,9 +241,7 @@ bool SubtitleRasterizer::renderToDib(int width, int height, UINT dpi,
             gameClip = RectF(gameBand.left, gameBand.top, gameBand.right - gameBand.left, gameBand.bottom - gameBand.top);
             liveArea = RectF(gameClip.X + inkPad, gameClip.Y + inkPad, gameClip.Width - 2 * inkPad, gameClip.Height - 2 * inkPad);
         } else if (view.liveX >= 0 && view.videoWidth > 0 && view.videoHeight > 0) {
-            const double fit = std::min(width / view.videoWidth, height / view.videoHeight) * view.preview.zoom;
-            const double w = view.videoWidth * fit, hVideo = view.videoHeight * fit;
-            const double left = width * .5 - view.preview.centerX * w, top = height * .5 - view.preview.centerY * hVideo;
+            const auto [w,hVideo,left,top]=filmArea(view.videoWidth,view.videoHeight);
             const float x = std::max(0.f, float(left)) + padding, y = std::max(0.f, float(top)) + padding;
             const float right = std::min(float(width), float(left + w)) - padding;
             const float bottom = std::min(float(height) - float(dipForDpi(effectiveDpi, view.bottomMargin)), float(top + hVideo)) - padding;
@@ -244,9 +257,9 @@ bool SubtitleRasterizer::renderToDib(int width, int height, UINT dpi,
                 const double vw = view.videoWidth > 0 ? view.videoWidth : frame.width;
                 const double vh = view.videoHeight > 0 ? view.videoHeight : frame.height;
                 if (frame.width <= 0 || frame.height <= 0 || vw <= 0 || vh <= 0) continue;
-                const double fit = std::min(width / vw, height / vh) * view.preview.zoom;
-                const double sx = vw * fit / frame.width, sy = vh * fit / frame.height;
-                const double ox = width * .5 - view.preview.centerX * vw * fit, oy = height * .5 - view.preview.centerY * vh * fit;
+                const auto film=filmArea(vw,vh);
+                const double sx=film.width/frame.width, sy=film.height/frame.height;
+                const double ox=film.left, oy=film.top;
                 graphics.SetInterpolationMode(InterpolationModeHighQualityBilinear);
                 for (const auto& image : frame.images) {
                     auto pixels = image.pixels(); if (pixels.empty()) continue;

@@ -9003,6 +9003,20 @@
    "tr": "XeSS üretilen dokuları kodlama için sunmaz. Dışa aktarma için FSR, DLSS veya VFG seçin."
   },
   {
+   "zh": "XeSS 接管显示时不生效",
+   "src": "qml/Veyra/ProPage.qml",
+   "zh-TW": "XeSS 接管顯示時不生效",
+   "en": "Unavailable while XeSS controls presentation",
+   "ja": "XeSS が表示を制御している間は無効",
+   "ko": "XeSS가 표시를 제어하는 동안에는 적용되지 않음",
+   "es": "No disponible mientras XeSS controla la presentación",
+   "fr": "Indisponible quand XeSS contrôle l’affichage",
+   "de": "Nicht verfügbar, solange XeSS die Anzeige steuert",
+   "pt-BR": "Indisponível enquanto o XeSS controla a apresentação",
+   "ru": "Недоступно, пока XeSS управляет выводом",
+   "tr": "Görüntü sunumunu XeSS yönetirken kullanılamaz"
+  },
+  {
    "zh": "XeSS 提供方自行调度：英伟达低延迟与输出上限不生效，选择已保留",
    "src": "src/engine/VideoPresenter.cpp",
    "zh-TW": "XeSS 提供方自行調度：NVIDIA 低延遲與輸出上限不生效，選擇已保留",
@@ -12893,6 +12907,20 @@
    "pt-BR": "Apenas Xbox",
    "ru": "Только Xbox",
    "tr": "Yalnızca Xbox"
+  },
+  {
+   "zh": "仅用于预览放大，不影响录制或导出。对比和 XeSS 接管显示时不生效；HDR 仅支持 Sharp Bilinear、Integer 和 Nearest Neighbor。Integer 需要原始比例、居中适应且未缩放。",
+   "src": "qml/Veyra/ProPage.qml",
+   "zh-TW": "僅用於預覽放大，不影響錄製或匯出。對比和 XeSS 接管顯示時不生效；HDR 僅支援 Sharp Bilinear、Integer 和 Nearest Neighbor。Integer 需要原始比例、置中適應且未縮放。",
+   "en": "Upscales the preview only. Does not affect recording or export. Inactive in comparison mode or while XeSS controls presentation. HDR supports only Sharp Bilinear, Integer, and Nearest Neighbor. Integer requires centered Fit at the original aspect ratio with no zoom.",
+   "ja": "プレビューの拡大専用です。録画や書き出しには影響しません。比較中や XeSS が表示を制御している間は無効です。HDR は Sharp Bilinear、Integer、Nearest Neighbor のみ対応します。Integer は元の縦横比で中央にフィットし、ズームしていない場合に使えます。",
+   "ko": "미리보기 확대에만 적용되며 녹화와 내보내기에는 영향을 주지 않습니다. 비교 중이거나 XeSS가 표시를 제어하면 적용되지 않습니다. HDR은 Sharp Bilinear, Integer, Nearest Neighbor만 지원합니다. Integer는 원본 비율의 가운데 맞춤에서 줌 없이 사용합니다.",
+   "es": "Solo amplía la vista previa. No afecta a la grabación ni a la exportación. No se aplica en comparación ni cuando XeSS controla la presentación. HDR solo admite Sharp Bilinear, Integer y Nearest Neighbor. Integer requiere ajuste centrado, relación de aspecto original y sin zoom.",
+   "fr": "Agrandit uniquement l’aperçu, sans modifier l’enregistrement ni l’export. Inactif en comparaison ou si XeSS contrôle l’affichage. En HDR, seuls Sharp Bilinear, Integer et Nearest Neighbor sont pris en charge. Integer exige un ajustement centré, au format d’origine et sans zoom.",
+   "de": "Vergrößert nur die Vorschau, nicht Aufnahme oder Export. Im Vergleich und bei XeSS-gesteuerter Anzeige inaktiv. HDR unterstützt nur Sharp Bilinear, Integer und Nearest Neighbor. Integer setzt zentriertes Einpassen im Originalseitenverhältnis ohne Zoom voraus.",
+   "pt-BR": "Amplia apenas a prévia, sem afetar gravações ou exportações. Não se aplica no modo de comparação ou quando o XeSS controla a apresentação. HDR aceita apenas Sharp Bilinear, Integer e Nearest Neighbor. Integer requer ajuste centralizado, proporção original e sem zoom.",
+   "ru": "Увеличивает только предпросмотр, не влияя на запись и экспорт. Не действует в режиме сравнения и при управлении выводом через XeSS. В HDR доступны только Sharp Bilinear, Integer и Nearest Neighbor. Integer требует вписывания по центру с исходными пропорциями без зума.",
+   "tr": "Yalnızca önizlemeyi büyütür; kayıt ve dışa aktarmayı etkilemez. Karşılaştırmada veya görüntü sunumunu XeSS yönetirken devre dışıdır. HDR yalnızca Sharp Bilinear, Integer ve Nearest Neighbor destekler. Integer özgün en boy oranıyla ortalanmış sığdırma ve yakınlaştırmanın kapalı olmasını gerektirir."
   },
   {
    "zh": "仅皮肤",
@@ -39063,6 +39091,20 @@
    "tr": "Oynatma çubuğunu göster"
   },
   {
+   "zh": "显示缩放滤镜",
+   "src": "qml/Veyra/ProPage.qml",
+   "zh-TW": "顯示縮放濾鏡",
+   "en": "Scaling Filter",
+   "ja": "拡大フィルター",
+   "ko": "스케일링 필터",
+   "es": "Filtro de escalado",
+   "fr": "Filtre de mise à l’échelle",
+   "de": "Skalierungsfilter",
+   "pt-BR": "Filtro de escala",
+   "ru": "Фильтр масштабирования",
+   "tr": "Ölçekleme filtresi"
+  },
+  {
    "zh": "显示遮罩",
    "src": "qml/BeautyEditor.qml",
    "zh-TW": "顯示遮罩",
@@ -46635,6 +46677,20 @@
    "pt-BR": "Velocidade de inclinação máxima (800 DPI)",
    "ru": "Скорость полного отклонения (800 DPI)",
    "tr": "Tam çubuk hızı (800 DPI)"
+  },
+  {
+   "zh": "滤镜",
+   "src": "qml/Veyra/ProPage.qml",
+   "zh-TW": "濾鏡",
+   "en": "Filter",
+   "ja": "フィルター",
+   "ko": "필터",
+   "es": "Filtro",
+   "fr": "Filtre",
+   "de": "Filter",
+   "pt-BR": "Filtro",
+   "ru": "Фильтр",
+   "tr": "Filtre"
   },
   {
    "zh": "灵敏度",

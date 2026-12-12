@@ -403,12 +403,12 @@ struct GraphicsPass {
     // unchanged.
     bool create(ID3D12Device* device, const std::vector<uint8_t>& vs,
                 const std::vector<uint8_t>& ps, UINT heapSlots, DXGI_FORMAT outputFormat=DXGI_FORMAT_R8G8B8A8_UNORM,
-                UINT constantCount=16, bool doviTable=false)
+                UINT constantCount=16, bool doviTable=false, UINT srvCount=1)
     {
-        if(constantCount==0||constantCount>62)return false;
+        if(constantCount==0||constantCount>62||!srvCount)return false;
         D3D12_DESCRIPTOR_RANGE1 srvRange{};
         srvRange.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
-        srvRange.NumDescriptors = 1;
+        srvRange.NumDescriptors = srvCount;
         srvRange.Flags = D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE;
         D3D12_STATIC_SAMPLER_DESC sampler{};
         sampler.Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;

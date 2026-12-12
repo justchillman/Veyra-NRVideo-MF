@@ -20,6 +20,8 @@ licences and notices remain in the resulting folder.
 - Upstream in-app update checking/applying and launcher cleanup are disabled so the fork
   cannot be replaced by an upstream package. Update manually from this repository.
 - Fix: media paths with non-ASCII characters opened from the command line.
+- Preview scaling: 16 filters with independent strength, including Anime4K CNN and retro filters.
+  See `app/docs/PRESENTATION_SCALING_FILTERS.md` and `app/THIRD_PARTY_NOTICES.md`.
 
 ## Known limits
 

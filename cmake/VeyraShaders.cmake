@@ -110,7 +110,11 @@ endfunction()
 
 # Compiles an optional pixel-shader variant. Its vertex shader and root
 # signature are reused from the standard graphics pass.
-function(veyra_add_pixel_shader_variant target_name shader_name output_name define)
+function(veyra_add_pixel_shader_variant target_name shader_name output_name)
+  set(defines)
+  foreach(define IN LISTS ARGN)
+    list(APPEND defines "-D${define}")
+  endforeach()
   veyra_find_dxc(DXC_EXE)
   veyra_shader_includes(SHADER_INCLUDES)
   set(source "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${shader_name}.hlsl")
@@ -121,7 +125,7 @@ function(veyra_add_pixel_shader_variant target_name shader_name output_name defi
   endif()
   add_custom_command(
     OUTPUT "${output}"
-    COMMAND "${DXC_EXE}" -T ps_6_0 -E psMain ${config_flags} "-D${define}" -Fo "${output}" "${source}"
+    COMMAND "${DXC_EXE}" -T ps_6_0 -E psMain ${config_flags} ${defines} -Fo "${output}" "${source}"
     DEPENDS "${source}" ${SHADER_INCLUDES}
     COMMENT "dxc ${shader_name}.hlsl -> ${output_name}.dxil (${CMAKE_BUILD_TYPE})"
     VERBATIM)

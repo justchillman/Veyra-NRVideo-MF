@@ -371,6 +371,20 @@ bool QmlPlayerBridge::placeFullscreenWindow(QObject* object, const QString& disp
     return true;
 }
 
+namespace {
+constexpr QLatin1StringView kUpscalerStrengthPrefix("presentationUpscalerStrength.");
+bool isUpscalerPreference(const QString& key) {
+    return key==QLatin1String("presentationUpscaler") || key==QLatin1String("presentationUpscalingEnabled") ||
+        key.startsWith(kUpscalerStrengthPrefix);
+}
+int readUpscalerStrength(const QVariant& value) {
+    bool ok=false;
+    const double n=value.toDouble(&ok);
+    if(!ok||!(n>=0&&n<=engine::kMaxUpscalerStrength)||std::floor(n)!=n||
+       value.typeId()==QMetaType::Bool||value.typeId()==QMetaType::QString)return -1;
+    return int(n);
+}
+}
 bool QmlPlayerBridge::setPreference(const QString& key, const QVariant& value) {
     if(key==QLatin1String("blackmagicNativeCapture")){
         if(captureQueryBusy()){emit notice(tr("请等待采集设备查询完成后再切换接口"),true);return false;}
@@ -420,7 +434,7 @@ bool QmlPlayerBridge::setPreference(const QString& key, const QVariant& value) {
                                    "sourcePresetMemory", "playlistPinned", "fgBorderGuard", "fgAntiFlicker", "amdFlowPyramid", "amdFlowObject",
                                    "vfgPerfOptimized", "fsr4Win10Unlock", "autoWindowsHdr", "proMetersCollapsed",
                                    // Node canvas: left-drag pan for a keyboard or trackpad with no middle button.
-                                   "nodeHandPan"};
+                                   "nodeHandPan", "presentationUpscalingEnabled"};
     QVariant stored;
     if (ranges.contains(key)) {
         bool ok = false; const int n = value.toInt(&ok);
@@ -503,6 +517,15 @@ bool QmlPlayerBridge::setPreference(const QString& key, const QVariant& value) {
         const QString v = value.toString();
         if (v != QLatin1String("high") && v != QLatin1String("fast")) return false;
         stored = v;
+    } else if (key == QLatin1String("presentationUpscaler")) {
+        const QString v = value.toString();
+        if (engine::parsePresentationUpscaler(v.toStdString()) == engine::PresentationUpscaler::Legacy) return false;
+        stored = v;
+    } else if (key.startsWith(kUpscalerStrengthPrefix)) {
+        if(engine::parsePresentationUpscaler(key.mid(kUpscalerStrengthPrefix.size()).toStdString())==engine::PresentationUpscaler::Legacy)return false;
+        const int strength=readUpscalerStrength(value);
+        if(strength<0)return false;
+        stored=strength;
     } else if (key == QLatin1String("decode")) {
         const QString v = value.toString();
         if (v != QLatin1String("auto") && v != QLatin1String("software") && v != QLatin1String("hardware")) return false;
@@ -555,11 +578,26 @@ bool QmlPlayerBridge::setPreference(const QString& key, const QVariant& value) {
     }
     veyra::log::info("ui-prefs", std::format("{}={}", key.toStdString(), stored.toString().toStdString()));
     applyPreference(key);
+    if(isUpscalerPreference(key)){
+        updateMaskOverlay();
+        emit compareChanged();
+    }
     updateGameSubGpuPriorityCap();
     emit preferencesChanged();
     return true;
 }
 void QmlPlayerBridge::applyPreference(const QString& key) {
+    if (isUpscalerPreference(key)) {
+        using engine::PresentationUpscaler;
+        auto id=impl_->prefString("presentationUpscaler");
+        auto mode=engine::parsePresentationUpscaler(id.toStdString());
+        if(mode==PresentationUpscaler::Legacy){mode=PresentationUpscaler::SharpBilinear;id=QStringLiteral("sharp-bilinear");}
+        const auto enabled=impl_->prefs.value(QStringLiteral("presentationUpscalingEnabled"));
+        const int saved=readUpscalerStrength(impl_->prefs.value(kUpscalerStrengthPrefix+id));
+        impl_->engine.setPresentationUpscaler(enabled.typeId()==QMetaType::Bool&&enabled.toBool()
+            ? mode : PresentationUpscaler::Legacy,saved>=0?unsigned(saved):engine::kDefaultUpscalerStrength);
+        return;
+    }
     if (key == QLatin1String("gameSubEnabled")) {
         const bool enabled = impl_->prefBool("gameSubEnabled", false);
         if (enabled) impl_->gameSubHudSourceChecked = false;

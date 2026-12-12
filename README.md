@@ -24,7 +24,7 @@
 <!-- veyra-creator-and-tutorials:end -->
 
 <!-- veyra-main-pr-integration -->
-**Veyra-NRVideo-MF 2.2.5-mf.1** · [Download and release notes](https://github.com/justchillman/Veyra-NRVideo-MF/releases/tag/v2.2.5-mf.1) · based on [Veyra 2.2.5](https://github.com/Likely7/Veyra-NRVideo/releases/tag/v2.2.5)
+**Veyra-NRVideo-MF 2.2.5-mf.2** · [Download and release notes](https://github.com/justchillman/Veyra-NRVideo-MF/releases/tag/v2.2.5-mf.2) · based on [Veyra 2.2.5](https://github.com/Likely7/Veyra-NRVideo/releases/tag/v2.2.5)
 
 
 ### Real-time GPU Video Enhancement for Windows
@@ -86,7 +86,7 @@ Turn local video, capture cards and game streaming into one real-time GPU enhanc
 
 ## What this fork changes
 
-This fork builds on [Likely7/Veyra-NRVideo](https://github.com/Likely7/Veyra-NRVideo) 2.2.5 and focuses on capture-card integration. Released as 2.2.5-mf.1.
+This fork builds on [Likely7/Veyra-NRVideo](https://github.com/Likely7/Veyra-NRVideo) 2.2.5 and focuses on capture-card integration and preview scaling.
 
 - **Capture backend:** Media Foundation is the default for new selections; DirectShow remains available. If a format cannot be opened, select DirectShow manually; the backend does not silently switch.
 - **MF formats:** NV12, YUY2, RGB24 and MJPEG are the supported targets, subject to the device and driver. The maintainer reported NV12, YUY2, RGB24 and MJPEG working at 1080p60 on an LCC5046B with VFG 2x, Super Resolution, NR, AA and video denoise enabled; this is not a colour-reference, A/V-sync, latency or long-run test.
@@ -153,7 +153,7 @@ DirectShow has no 4K60 NV12 mode on this card. The DirectShow "device → callba
 
 Windows 11 x64 and DirectX 12 are required; GPU and capture drivers are installed separately. Only the **NVIDIA** 2.2.5 portable package is built by this fork.
 
-1. Download `Veyra-MF-2.2.5-mf.1-NVIDIA-win64-portable.zip` from [this fork's Releases](https://github.com/justchillman/Veyra-NRVideo-MF/releases/latest) and compare its SHA-256 with `SHA256SUMS.txt`.
+1. Download `Veyra-MF-2.2.5-mf.2-NVIDIA-win64-portable.zip` from [this fork's Releases](https://github.com/justchillman/Veyra-NRVideo-MF/releases/latest) and compare its SHA-256 with `SHA256SUMS.txt`.
 2. Extract to a **new folder** and run `Veyra.exe`. Do not extract over an existing Veyra folder.
 3. Alternative: use the small overlay ZIP with `Apply-Veyra-MF-Overlay.ps1` and the official upstream 2.2.5 NVIDIA ZIP.
 
@@ -186,6 +186,10 @@ Home offers files, capture card, PC streaming and screen capture. Files/images c
 The NR version selector offers RTX20–50 · SF310.9.16, RTX50 · NVIDIA original and RX 7000 / 9000 · AMD NR (experimental; routed to RedDuke/lmxxf by GPU) in both List and Node mode. SF defaults to performance modelB; disable Use performance model for legacyA. The control is disabled for NVIDIA original; AMD0.44 selects Small when enabled(default) and Original when disabled. Model selection is saved per layer. Lecram/oldSF-v2 settings migrate to SF. Unsupported versions remain visible but gray; switching supported versions updates the entire NR chain. AMD NR requires driver HIP 7. Video export uses at most internal 1080p inference and composites to the original output size; this is not native 4K NR and image exports retain the native model pixel budget. Version2.1.1 processes AMD native-HDR NR through an SDR-linear proxy and reconstructs the result over the HDR base ([2.1.1 details](docs/RELEASE_NOTES_2.1.1.md)). See [current runtime identities](docs/history/releases/BUILD_2.1.0.md).
 
 Select List at the top of Professional. Enable SR, NR or RTX Video HDR as needed. Up to four NR layers have independent internal resolution, strength and parameters. The master switch disables all layers and restores their previous enabled states.
+
+**Quality → Scaling Filter** is off by default. Enable it to choose SGSR, BCAS, Anime4K (DoG), xBR, Sharp Bilinear, Integer, or Nearest Neighbor. Each filter remembers a separate Strength from 0% (bypass) to 200% (emphasized), with 100% applying the original filter. It filters the final preview after enhancement and frame generation; recording, replay, virtual camera, and export keep their existing output. If AI SR has already filled the display, the selected filter reconstructs the post-SR picture using the pre-SR pixel spacing. At 100% strength, Integer uses exact 2× blocks in this case when the post-SR size is even and the picture fits 1:1. This intentionally changes preview detail, especially with point-based modes; turn it off for the unfiltered AI SR output. Normal filtering still applies in comparison, XeSS-owned presentation, oversized tiled still previews and when the preview is smaller than the pre-SR input. HDR supports Sharp Bilinear, Integer, and Nearest Neighbor. Integer uses a centered whole-number scale in unzoomed Fit with square pixels.
+
+The same menu includes two **Anime4K CNN (S)** variants (Restore and Upscale x2) and seven **retro pixel filters** (xBRZ 2×, ScaleFX 3×, HQ2x, LQ2x, Super Eagle, Super 2xSaI, and 2xSaI). These additional modes are SDR-only and keep the existing capture format, enhancement target, and export output. See [processing limits and verification](docs/PRESENTATION_SCALING_FILTERS.md#anime-and-retro-filters).
 
 List mode's global NR protection region excludes every NR layer inside it while retaining non-NR effects, useful for HUDs/subtitles. Colour controls include basic adjustments, curves, mixer, wheels, LUTs and colour presets.
 

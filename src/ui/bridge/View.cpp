@@ -360,12 +360,39 @@ void QmlPlayerBridge::setAspectMode(int value) {
     applyAspect(true);
     emit compareChanged();
 }
-double QmlPlayerBridge::viewZoom() const { return double(impl_->engine.previewView().zoom); }
+namespace {
+float integerZoomBase(engine::PreviewView view, HWND window, unsigned width, unsigned height) {
+    if (view.upscaler!=engine::PresentationUpscaler::Integer || !window) return 1.0f;
+    RECT client{};
+    if (!GetClientRect(window,&client)) return 1.0f;
+    const float cw=float(client.right), ch=float(client.bottom), iw=float(width), ih=float(height);
+    view.zoom=1.0f;
+    view.centerX=view.centerY=.5f;
+    if (view.integerScale(cw,ch,iw,ih)<1) return 1.0f;
+    const float snapped=view.renderedSize(cw,ch,iw,ih).first;
+    view.upscaler=engine::PresentationUpscaler::Legacy;
+    return snapped/view.renderedSize(cw,ch,iw,ih).first;
+}
+}
+double QmlPlayerBridge::viewZoom() const {
+    const auto view=impl_->engine.previewView();
+    if(view.zoom==1.0f&&view.centerX==.5f&&view.centerY==.5f)return 1.0;
+    const auto e=impl_->snapshot.metrics.resolution.output;
+    return double(view.zoom)/integerZoomBase(view,impl_->videoWindow,e.width,e.height);
+}
 void QmlPlayerBridge::setViewZoom(double value) {
     if (!std::isfinite(value)) return;
     auto view = impl_->engine.previewView();
-    const float next = float(std::clamp(value, 0.5, 4.0));
-    if (std::abs(view.zoom - next) < 1e-4f) return;
+    const auto e=impl_->snapshot.metrics.resolution.output;
+    const float base=integerZoomBase(view,impl_->videoWindow,e.width,e.height);
+    const float slider=float(std::clamp(value,0.5,4.0));
+    float next=slider;
+    if(base!=1.0f){
+        const bool centered=view.centerX==.5f&&view.centerY==.5f;
+        next=slider==1.0f&&centered ? 1.0f : slider*base;
+        if(next==1.0f&&centered&&slider!=1.0f)next=std::nextafter(1.0f,2.0f);
+        if(view.zoom==next)return;
+    }else if(std::abs(view.zoom-next)<1e-4f)return;
     view.zoom = next;
     impl_->engine.previewView(view);
     updateMaskOverlay();

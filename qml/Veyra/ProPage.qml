@@ -2021,6 +2021,71 @@ VPage {
 
                         }
 
+                        VAccordion {
+                            id: displayUpscalingCard
+                            objectName: "list-display-upscaling"
+                            Layout.fillWidth: true
+                            glyph: "sliders"
+                            hue: "#4F7BFF"
+                            title: qsTr("显示缩放滤镜")
+                            readonly property var filterOptions: [
+                                {id: "sgsr", label: "SGSR"},
+                                {id: "bcas", label: "BCAS"},
+                                {id: "anime4k", label: "Anime4K (DoG)"},
+                                {id: "xbr", label: "xBR"},
+                                {id: "sharp-bilinear", label: "Sharp Bilinear"},
+                                {id: "integer", label: "Integer"},
+                                {id: "nearest", label: "Nearest Neighbor"},
+                                {id: "anime4k-restore-cnn-s", label: "Anime4K Restore CNN (S)"},
+                                {id: "anime4k-upscale-cnn-s", label: "Anime4K Upscale CNN x2 (S)"},
+                                {id: "xbrz", label: "xBRZ 2×"},
+                                {id: "scalefx", label: "ScaleFX 3×"},
+                                {id: "hq2x", label: "HQ2x"},
+                                {id: "lq2x", label: "LQ2x"},
+                                {id: "super-eagle", label: "Super Eagle"},
+                                {id: "super-2xsai", label: "Super 2xSaI"},
+                                {id: "2xsai", label: "2xSaI"}
+                            ]
+                            readonly property var selectedFilter: filterOptions.find(
+                                o => o.id === veyra.preferences.presentationUpscaler) || filterOptions[4]
+                            readonly property string strengthKey: "presentationUpscalerStrength." + selectedFilter.id
+                            readonly property int strength: {
+                                const value = veyra.preferences[strengthKey]
+                                return Number.isInteger(value) && value >= 0 && value <= 200 ? value : 100
+                            }
+                            on: veyra.preferences.presentationUpscalingEnabled === true
+                            summary: !on ? qsTr("已关闭") : veyra.presentationOwned
+                                     ? qsTr("XeSS 接管显示时不生效") : selectedFilter.label + " · " + strength + "%"
+                            onToggled: checked => veyra.setPreference("presentationUpscalingEnabled", checked)
+
+                            VRow {
+                                label: qsTr("滤镜")
+                                hintBelow: true
+                                hint: qsTr("仅用于预览放大，不影响录制或导出。对比和 XeSS 接管显示时不生效；HDR 仅支持 Sharp Bilinear、Integer 和 Nearest Neighbor。Integer 需要原始比例、居中适应且未缩放。")
+                                VSelect {
+                                    objectName: "list-display-upscaler"
+                                    implicitWidth: 210
+                                    options: displayUpscalingCard.filterOptions
+                                    value: displayUpscalingCard.selectedFilter.label
+                                    onPicked: id => veyra.setPreference("presentationUpscaler", id)
+                                }
+                            }
+                            VRow {
+                                label: qsTr("强度")
+                                value: Math.round(scalingStrength.displayedValue) + "%"
+                                VSlider {
+                                    id: scalingStrength
+                                    objectName: "list-display-upscaler-strength"
+                                    from: 0; to: 200; stepSize: 1
+                                    value: displayUpscalingCard.strength
+                                    resettable: true
+                                    defaultValue: 100
+                                    live: false // save once per adjustment, not for every drag update
+                                    onMoved: value => veyra.setPreference(displayUpscalingCard.strengthKey, Math.round(value))
+                                }
+                            }
+                        }
+
                         // RTX Video HDR: SDR -> HDR before frame generation. Runs
                         // only on an HDR display path; the status says why not.
                         VAccordion {

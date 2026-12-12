@@ -2,6 +2,82 @@
 
 > For Veyra's copyright notice and GNU GPL version 3 Section 7 additional SDK linking permissions, see [NOTICE.md](NOTICE.md) alongside [LICENSE](LICENSE).
 
+## Presentation scaling filters
+
+[`shaders/ScalingFilters.hlsli`](shaders/ScalingFilters.hlsli) adapts these upstream algorithms. These are Veyra implementations, not the shaders or settings from the application shown in the UI reference.
+
+- **SGSR:** [Qualcomm SGSR v1 mobile HLSL at `d926f074`](https://github.com/SnapdragonGameStudios/snapdragon-gsr/tree/d926f074bcb9d714e179f1ce0fcb9ee2eeb5074e/sgsr/v1/include/hlsl), `sgsr1_mobile.h` and `sgsr1_shader_mobile.hlsl`. RGBA green-channel path, FP32 with guarded normalization; leaves alpha and extended range intact.
+- **BCAS:** cubic B-spline followed by the sharpen-only cross kernel from [AMD FidelityFX CAS at `9fabcc9a`](https://github.com/GPUOpen-Effects/FidelityFX-CAS/blob/9fabcc9a2c45f958aff55ddfda337e74ef894b7f/ffx-cas/ffx_cas.h). Fuses bicubic taps at five output-grid positions; fixed sharpening strength.
+- **Anime4K (DoG):** [bloc97 Anime4K Upscale DoG at `4029bf70`](https://github.com/bloc97/Anime4K/blob/4029bf701ecaa15f163cdc49cffe5501c1acf410/glsl/Upscale/Anime4K_Upscale_DoG_x2.glsl). Adapts the luma correction and separable Gaussian to arbitrary target sizes in one draw, with a local anti-ringing envelope in place of the source's separate min/max pass. Not the CNN variant.
+- **xBR:** [Hyllian xBR-LV2 at `35cce710`](https://github.com/libretro/common-shaders/blob/35cce710060c0561aad0193a8803ef9a83e87af7/xbr/shaders/xbr-lv2.cg). Ports corner A to modern HLSL with clamped loads, scale-aware blend width, and preserved alpha.
+
+### Additional preview algorithms
+
+- [`AdvancedAnime4K.hlsl`](shaders/AdvancedAnime4K.hlsl): bloc97 [Anime4K `7684e958`](https://github.com/bloc97/Anime4K/tree/7684e9586f8dcc738af08a1cdceb024cc184f426), `glsl/Restore/Anime4K_Restore_CNN_S.glsl` and `glsl/Upscale/Anime4K_Upscale_CNN_x2_S.glsl`, MIT. Ports the CNN weights and convolution to D3D12 compute, returning the signed residual and fusing the upscale depth-to-space pass. See its MIT header and the bloc97 notice below.
+- [`AdvancedXbrz.hlsl`](shaders/AdvancedXbrz.hlsl): [Magpie `664e0f4c`, `xBRZ_2x.hlsl`](https://github.com/Blinue/Magpie/blob/664e0f4c8a9aca4e6efb0e37f52be6dc62414f7b/src/Effects/xBRZ/xBRZ_2x.hlsl) (GPLv3), derived from [Libretro `2xbrz.cg`, `9c0d839a`](https://github.com/libretro/common-shaders/blob/9c0d839a19651dffc9898da7673574a20fb39415/xbrz/shaders/2xbrz.cg). Adapts sampling and thread/output coordinates; preserves DeSmuME GPL-2.0-or-later and Hyllian MIT notices.
+- [`AdvancedScaleFx.hlsl`](shaders/AdvancedScaleFx.hlsl): Sp00kyFox [Libretro ScaleFX `a3506986`](https://github.com/libretro/glsl-shaders/tree/a35069864b4bf30f8c8e740d57206543fb7e745e/scalefx) (MIT), `scalefx-pass0.glsl` to `scalefx-pass4.glsl`. Ported to compute with `Load` for metadata and a fused 3× tile write in pass 4.
+- [`AdvancedRetro2x.hlsl`](shaders/AdvancedRetro2x.hlsl): [Libretro/Halphon HQ2x `4227936b`](https://github.com/libretro/slang-shaders/blob/4227936b46c9f5a843e28031e449689c7a4df585/edge-smoothing/hqx/shaders/hq2x-halphon.slang) (MIT); [RetroArch LQ2x `29ba2783`](https://github.com/libretro/RetroArch/blob/29ba278370f54083aa9d0af11751247f48b9cf96/gfx/video_filters/lq2x.c) (GPL-3.0-or-later); and [DOSBox-X `render_templates_sai.h`, `05b0cfa6`](https://github.com/joncampbell123/dosbox-x/blob/05b0cfa68f9a95aacc0d462e96e3911cd597c98d/src/gui/render_templates_sai.h) (GPL-2.0-or-later). Ports pattern detection / per-channel interpolation to a shared GPU entrypoint.
+
+Additional MIT copyright lines (full license below): Copyright (c) 2016 Sp00kyFox; Copyright (c) 2015–2016 Lior Halphon. The individual shaders retain their original notices. Distributed DXIL requires the corresponding shader and build source under this project's GPL terms.
+
+### SGSR — BSD 3-Clause
+
+```text
+Copyright (c) 2023, Qualcomm Innovation Center, Inc. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice,
+   this list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its contributors
+   may be used to endorse or promote products derived from this software
+   without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+POSSIBILITY OF SUCH DAMAGE.
+```
+
+### FidelityFX CAS, Anime4K DoG and xBR-LV2 — MIT
+
+```text
+Copyright (c) 2017-2019 Advanced Micro Devices, Inc. All rights reserved.
+Copyright (c) 2019-2021 bloc97. All rights reserved.
+Copyright (C) 2011-2016 Hyllian - sergiogdb@gmail.com
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+ to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
+
 ## Audio fingerprints and localization HUD for optional game/radio subtitles
 
 The optional GameSub subtitle/HUD integration builds upon the upstream open-source project

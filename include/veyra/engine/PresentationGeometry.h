@@ -13,7 +13,8 @@ inline PreviewView filmPixelAlignedView(HWND window,unsigned clientWidth,unsigne
     unsigned imageWidth,unsigned imageHeight,PreviewView view){
     const auto units=reinterpret_cast<uintptr_t>(GetPropW(window,kFilmPixelRoundingProperty));
     if(!units||!clientWidth||!clientHeight||!imageWidth||!imageHeight||
-       view.mode!=0||view.zoom!=1||view.centerX!=.5f||view.centerY!=.5f)return view;
+       view.mode!=0||view.zoom!=1||view.centerX!=.5f||view.centerY!=.5f||
+       view.integerScale(float(clientWidth),float(clientHeight),float(imageWidth),float(imageHeight))>=1)return view;
     const double aspect=view.aspect(float(imageWidth),float(imageHeight));
     if(aspect>0&&std::abs(double(clientWidth)/aspect-clientHeight)<=double(units)/1024.0){
         // Map the complete source to the integral client, including provider
@@ -29,8 +30,9 @@ inline RECT presentationRegion(unsigned imageWidth,unsigned imageHeight,
     if(!imageWidth||!imageHeight||!clientWidth||!clientHeight||bufferWidth<2||bufferHeight<2)return {};
     const auto [rw,rh]=view.renderedSize(float(clientWidth),float(clientHeight),float(imageWidth),float(imageHeight));
     const float sx=float(bufferWidth)/clientWidth,sy=float(bufferHeight)/clientHeight;
-    const float left=(clientWidth*.5f-view.centerX*rw)*sx;
-    const float top=(clientHeight*.5f-view.centerY*rh)*sy;
+    const auto [cx,cy]=view.renderedCenter(float(clientWidth),float(clientHeight),float(imageWidth),float(imageHeight));
+    const float left=(clientWidth*.5f-cx*rw)*sx;
+    const float top=(clientHeight*.5f-cy*rh)*sy;
     const auto edge=[](float value,unsigned bound){return LONG(std::clamp(value,0.0f,float(bound)))&~1L;};
     return {edge(left,bufferWidth),edge(top,bufferHeight),
         edge(left+rw*sx+.5f,bufferWidth),edge(top+rh*sy+.5f,bufferHeight)};

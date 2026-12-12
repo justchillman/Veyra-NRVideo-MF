@@ -36,6 +36,18 @@ int wmain(int argc,wchar_t** argv){
         std::cout<<"PREVIEW_GEOMETRY "<<name<<" pass="<<pass<<std::endl;return pass;
     };
     if(ok)ok=test("fit",{},0,{{160,10,0,0,0},{40,80,255,0,0},{280,80,0,255,0},{40,160,255,0,255},{280,160,255,255,255}});
+    if(ok){
+        // The same leased frame should re-blit with the new sampler rather than
+        // presenting a precomputed cubic frame; comparison must bypass it.
+        engine::PreviewView nearest;
+        nearest.upscaler=engine::PresentationUpscaler::Nearest;
+        const auto skipped=presenter.preblitDiscards();
+        const bool refs=out.batch.count&&out.batch.frames[out.batch.count-1].lease&&out.batch.frames[out.batch.count-1].lease->referencesValid;
+        ok=presenter.prepareAhead(ctx,ring,graph,out.videoSlot,false,refs,0,false,.5f,{},{},-1)&&
+           test("nearest-preblit-invalidated",nearest,0,{{159,80,255,0,0},{160,80,0,255,0}})&&
+           presenter.preblitDiscards()==skipped+1;
+        if(ok)ok=test("nearest-comparison-legacy",nearest,1,{{160,10,0,0,0},{40,80,255,0,0},{280,80,0,255,0}});
+    }
     if(ok)ok=test("zoom",{2,.5f,.5f},0,{{40,10,255,0,0},{280,10,0,255,0},{40,230,255,0,255}});
     if(ok)ok=test("pan",{2,.25f,.5f},0,{{280,60,255,0,0},{280,200,255,0,255}});
     if(ok)ok=test("reference",{2,.5f,.5f},1,{{40,10,255,0,0},{280,10,0,255,0}});
@@ -122,6 +134,56 @@ int wmain(int argc,wchar_t** argv){
             graph.sourceWidth()==64&&graph.sourceHeight()==32&&graph.workWidth()==32&&graph.workHeight()==16;
         std::cout<<"PREVIEW_GEOMETRY display-reduction-without-sr pass="<<ok<<std::endl;
         ring.drainQueue();out={};graph.shutdown();
+    }
+    if(ok){
+        // End to end: real AI-SR-sized working output equals the client and
+        // would otherwise take the texel-exact present copy. Use vendor-neutral
+        // NIS here to avoid any dependency on an RTX SR runtime in this test.
+        pipeline::EnhanceGraphDesc sr;
+        sr.sourceWidth=64;sr.sourceHeight=32;
+        sr.workWidth=sr.srOutputWidth=96;sr.workHeight=sr.srOutputHeight=48;
+        sr.rgbInput=sr.enableSr=sr.noNgx=true;
+        sr.enableNr=sr.enableFg=false;
+        sr.videoSrQuality=engine::kVideoSrNis;
+        SetWindowPos(window,nullptr,0,0,96,48,SWP_NOMOVE|SWP_NOZORDER);
+        for(int y=0;y<32;++y)for(int x=0;x<64;++x){
+            auto* p=f->data[0]+y*f->linesize[0]+x*4;
+            p[0]=uint8_t((x*197+y*7)%256);p[1]=uint8_t((x*5+y*29)%256);
+            p[2]=uint8_t((x*37+y*11)%256);p[3]=255;
+        }
+        ok=graph.initialize(sr)&&graph.srEnabled()&&graph.workWidth()==96&&graph.workHeight()==48&&
+            presenter.open(ctx,window,graph)&&graph.createViews()&&graph.process(f,0,true,out,4)&&
+            graph.metrics().srEvaluateCount>0;
+        engine::PreviewView filtered;
+        filtered.upscaler=engine::PresentationUpscaler::Nearest;
+        auto halfStrength=filtered;
+        halfStrength.upscalerStrength=50;
+        auto noStrength=filtered;
+        noStrength.upscalerStrength=0;
+        sink::RgbaImage off,on,half,zero,offAgain;
+        const auto render=[&](engine::PreviewView view,sink::RgbaImage& image){
+            return presenter.present(ctx,ring,graph,out.videoSlot,false,false,0,false,.5f,{},view,-1,true)&&
+                presenter.readPresentedFrameForTest(ctx,ring,image);
+        };
+        ok=ok&&render({},off)&&render(filtered,on)&&render(halfStrength,half)&&render(noStrength,zero)&&
+            render({},offAgain)&&off.width==96&&off.height==48&&off.pixels==offAgain.pixels&&zero.pixels==off.pixels&&
+            on.pixels!=off.pixels&&half.pixels!=on.pixels&&half.pixels!=off.pixels;
+        std::cout<<"PREVIEW_GEOMETRY post-sr-same-size-filter-strength pass="<<ok<<std::endl;
+        const char* filters[]={"anime4k-restore-cnn-s","anime4k-upscale-cnn-s","xbrz","scalefx","hq2x","lq2x","super-eagle","super-2xsai","2xsai"};
+        if(ok)for(const auto* id:filters){
+            engine::PreviewView view;
+            view.upscaler=engine::parsePresentationUpscaler(id);
+            sink::RgbaImage filteredImage,partial,zero;
+            bool pass=engine::isAdvancedUpscaler(view.upscaler)&&render(view,filteredImage)&&
+                filteredImage.width==96&&filteredImage.height==48&&filteredImage.pixels!=off.pixels;
+            view.upscalerStrength=50;
+            pass=pass&&render(view,partial)&&partial.pixels!=filteredImage.pixels&&partial.pixels!=off.pixels;
+            view.upscalerStrength=0;
+            pass=pass&&render(view,zero)&&zero.pixels==off.pixels;
+            std::cout<<"PREVIEW_GEOMETRY advanced-"<<id<<" pass="<<pass<<std::endl;
+            ok&=pass;
+        }
+        ring.drainQueue();out={};presenter.close();graph.shutdown();
     }
     av_frame_free(&f);ring.shutdown();ctx.shutdown();DestroyWindow(window);CoUninitialize();return ok?0:1;
 }
