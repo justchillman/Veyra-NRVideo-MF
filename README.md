@@ -91,6 +91,7 @@ This fork builds on [Likely7/Veyra-NRVideo](https://github.com/Likely7/Veyra-NRV
 - **Capture backend:** Media Foundation is the default for new selections; DirectShow remains available. If a format cannot be opened, select DirectShow manually; the backend does not silently switch.
 - **MF formats:** NV12, YUY2, RGB24 and MJPEG are the supported targets, subject to the device and driver. The maintainer reported NV12, YUY2, RGB24 and MJPEG working at 1080p60 on an LCC5046B with VFG 2x, Super Resolution, NR, AA and video denoise enabled; this is not a colour-reference, A/V-sync, latency or long-run test.
 - **Capture SDR transfer:** Auto (preserves the existing capture behaviour), sRGB, BT.709 and BT.1886 (ideal-black gamma 2.4). This setting does not apply to video files or override HDR transfer metadata.
+- **Scaling Filters:** 16 preview filters with independent 0–200% strength, including Anime4K CNN and retro pixel-art scalers. Works after AI Super Resolution even when the SR output already fills the display. See [Scaling Filters for console capture](#scaling-filters-for-console-capture).
 - **Performance:** see [Measured results](#measured-results-capture-backends). The latency figures below stop at `Present` return, not at the screen. Behaviour varies by device and driver.
 - **Updates:** in-app update checks and the launcher's update/cleanup logic are disabled so an upstream package cannot replace this fork. Update manually from this repository's Releases.
 - **Provenance:** see [MF prototype provenance](docs/MF_PROTOTYPE_PROVENANCE.md) and [release audit](docs/FORK_RELEASE_AUDIT.md).
@@ -187,13 +188,24 @@ The NR version selector offers RTX20–50 · SF310.9.16, RTX50 · NVIDIA origina
 
 Select List at the top of Professional. Enable SR, NR or RTX Video HDR as needed. Up to four NR layers have independent internal resolution, strength and parameters. The master switch disables all layers and restores their previous enabled states.
 
-**Quality → Scaling Filter** is off by default. Enable it to choose SGSR, BCAS, Anime4K (DoG), xBR, Sharp Bilinear, Integer, or Nearest Neighbor. Each filter remembers a separate Strength from 0% (bypass) to 200% (emphasized), with 100% applying the original filter. It filters the final preview after enhancement and frame generation; recording, replay, virtual camera, and export keep their existing output. If AI SR has already filled the display, the selected filter reconstructs the post-SR picture using the pre-SR pixel spacing. At 100% strength, Integer uses exact 2× blocks in this case when the post-SR size is even and the picture fits 1:1. This intentionally changes preview detail, especially with point-based modes; turn it off for the unfiltered AI SR output. Normal filtering still applies in comparison, XeSS-owned presentation, oversized tiled still previews and when the preview is smaller than the pre-SR input. HDR supports Sharp Bilinear, Integer, and Nearest Neighbor. Integer uses a centered whole-number scale in unzoomed Fit with square pixels.
-
-The same menu includes two **Anime4K CNN (S)** variants (Restore and Upscale x2) and seven **retro pixel filters** (xBRZ 2×, ScaleFX 3×, HQ2x, LQ2x, Super Eagle, Super 2xSaI, and 2xSaI). These additional modes are SDR-only and keep the existing capture format, enhancement target, and export output. See [processing limits and verification](docs/PRESENTATION_SCALING_FILTERS.md#anime-and-retro-filters).
-
 List mode's global NR protection region excludes every NR layer inside it while retaining non-NR effects, useful for HUDs/subtitles. Colour controls include basic adjustments, curves, mixer, wheels, LUTs and colour presets.
 
 Choose a supported FG backend/multiplier and check cadence, display sync, low-queue mode and output cap. Original/enhanced comparison temporarily pauses FG; leaving it resumes FG. Submitted FPS is not physical display FPS or end-to-end latency.
+
+### Scaling Filters for console capture
+
+In **Professional → List → Quality → Scaling Filter**, turn on the switch, pick a filter, and adjust **Strength**. The switch is off by default. Strength is saved per filter: **0%** bypasses it, **100%** is its normal effect, and **200%** emphasizes the effect without increasing the output resolution.
+
+| What you want | Filters |
+| --- | --- |
+| General scaling | SGSR, BCAS |
+| Clearer line art or cel-shaded games | Anime4K (DoG), Anime4K Restore CNN (S), Anime4K Upscale CNN x2 (S) |
+| Smoother edges on retro sprites | xBR, xBRZ 2×, ScaleFX 3×, HQ2x, LQ2x, Super Eagle, Super 2xSaI, 2xSaI |
+| Preserve a hard pixel look | Sharp Bilinear, Integer, Nearest Neighbor |
+
+**Try it with 1440p60 NV12 capture → AI SR 4K → 4K display:** set **Anime4K Restore CNN (S)** or **Anime4K (DoG)** to **100%** and toggle the switch to compare. The filter can still change the preview when AI SR already fills the display. It does not change the capture format, AI SR target, recordings, replay, virtual camera, or export.
+
+Retro filters work with the pixels available from HDMI, not the game's original render buffer. If the console already scaled the game, the original pixel grid may no longer be recoverable. The Anime4K CNN and retro modes are **SDR-only**; for HDR use **Sharp Bilinear, Integer, or Nearest Neighbor**. Comparison mode and XeSS-owned presentation bypass these filters. See [processing limits and test results](docs/PRESENTATION_SCALING_FILTERS.md).
 
 ### Node mode — build a processing chain
 
