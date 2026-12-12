@@ -1,5 +1,5 @@
 > [!IMPORTANT]
-> **Unofficial fork / 非官方分支.** This is **Veyra-NRVideo-MF**, a fork of [Likely7/Veyra-NRVideo](https://github.com/Likely7/Veyra-NRVideo) 2.2.5 maintained by `justchillman`; it is not the official Veyra and is not endorsed by its author. Download this fork only from [its Releases](https://github.com/justchillman/Veyra-NRVideo-MF/releases) and verify `SHA256SUMS.txt` from the same release. For the official product use upstream Releases. Upstream warns that `veyra-nrv[.]com` impersonates Veyra and distributed a trojanized launcher ([incident #264](https://github.com/Likely7/Veyra-NRVideo/issues/264)).
+> **Unofficial fork / 非官方分支.** This is **Veyra-NRVideo-MF-ScalingFilter**, a fork of [Likely7/Veyra-NRVideo](https://github.com/Likely7/Veyra-NRVideo) 2.2.5 maintained by `justchillman`; it is not the official Veyra and is not endorsed by its author. Download this fork only from [its Releases](https://github.com/justchillman/Veyra-NRVideo-MF-ScalingFilter/releases) and verify `SHA256SUMS.txt` from the same release. For the official product use upstream Releases. Upstream warns that `veyra-nrv[.]com` impersonates Veyra and distributed a trojanized launcher ([incident #264](https://github.com/Likely7/Veyra-NRVideo/issues/264)).
 
 <div align="center">
 
@@ -24,7 +24,7 @@
 <!-- veyra-creator-and-tutorials:end -->
 
 <!-- veyra-main-pr-integration -->
-**Veyra-NRVideo-MF 2.2.5-mf.2** · [Download and release notes](https://github.com/justchillman/Veyra-NRVideo-MF/releases/tag/v2.2.5-mf.2) · based on [Veyra 2.2.5](https://github.com/Likely7/Veyra-NRVideo/releases/tag/v2.2.5)
+**Veyra-NRVideo-MF 2.2.5-mf.2** · [Download and release notes](https://github.com/justchillman/Veyra-NRVideo-MF-ScalingFilter/releases/tag/v2.2.5-mf.2) · based on [Veyra 2.2.5](https://github.com/Likely7/Veyra-NRVideo/releases/tag/v2.2.5)
 
 
 ### Real-time GPU Video Enhancement for Windows
@@ -37,7 +37,7 @@ Turn local video, capture cards and game streaming into one real-time GPU enhanc
 
 <br>
 
-[![Latest Release](https://img.shields.io/github/v/release/justchillman/Veyra-NRVideo-MF?style=for-the-badge&logo=github&label=Release)](https://github.com/justchillman/Veyra-NRVideo-MF/releases/latest)
+[![Latest Release](https://img.shields.io/github/v/release/justchillman/Veyra-NRVideo-MF-ScalingFilter?style=for-the-badge&logo=github&label=Release)](https://github.com/justchillman/Veyra-NRVideo-MF-ScalingFilter/releases/latest)
 [![License](https://img.shields.io/badge/License-GPL--3.0-blue?style=for-the-badge)](LICENSE)
 
 <br>
@@ -45,13 +45,13 @@ Turn local video, capture cards and game streaming into one real-time GPU enhanc
 
 <br>
 
-[**⬇ Download Latest Release**](https://github.com/justchillman/Veyra-NRVideo-MF/releases/latest)
+[**⬇ Download Latest Release**](https://github.com/justchillman/Veyra-NRVideo-MF-ScalingFilter/releases/latest)
 &nbsp;&nbsp;·&nbsp;&nbsp;
 [**📖 Upstream User Guide / Wiki**](https://github.com/Likely7/Veyra-NRVideo/wiki)
 &nbsp;&nbsp;·&nbsp;&nbsp;
 [**🇨🇳 简体中文**](README_CN.md)
 &nbsp;&nbsp;·&nbsp;&nbsp;
-[**🐛 Report a fork issue**](https://github.com/justchillman/Veyra-NRVideo-MF/issues)
+[**🐛 Report a fork issue**](https://github.com/justchillman/Veyra-NRVideo-MF-ScalingFilter/issues)
 
 </div>
 
@@ -154,7 +154,7 @@ DirectShow has no 4K60 NV12 mode on this card. The DirectShow "device → callba
 
 Windows 11 x64 and DirectX 12 are required; GPU and capture drivers are installed separately. Only the **NVIDIA** 2.2.5 portable package is built by this fork.
 
-1. Download `Veyra-MF-2.2.5-mf.2-NVIDIA-win64-portable.zip` from [this fork's Releases](https://github.com/justchillman/Veyra-NRVideo-MF/releases/latest) and compare its SHA-256 with `SHA256SUMS.txt`.
+1. Download `Veyra-MF-2.2.5-mf.2-NVIDIA-win64-portable.zip` from [this fork's Releases](https://github.com/justchillman/Veyra-NRVideo-MF-ScalingFilter/releases/latest) and compare its SHA-256 with `SHA256SUMS.txt`.
 2. Extract to a **new folder** and run `Veyra.exe`. Do not extract over an existing Veyra folder.
 3. Alternative: use the small overlay ZIP with `Apply-Veyra-MF-Overlay.ps1` and the official upstream 2.2.5 NVIDIA ZIP.
 
@@ -281,7 +281,7 @@ Original code: [GPL-3.0](LICENSE) with GPL-3.0 Section 7 additional SDK linking 
 
 ## Support
 
-For problems specific to this fork (Media Foundation capture, packaging, updater changes), [open an issue here](https://github.com/justchillman/Veyra-NRVideo-MF/issues) rather than contacting the upstream author. The links below belong to the **upstream** project and its author.
+For problems specific to this fork (Media Foundation capture, packaging, updater changes), [open an issue here](https://github.com/justchillman/Veyra-NRVideo-MF-ScalingFilter/issues) rather than contacting the upstream author. The links below belong to the **upstream** project and its author.
 
 <p align="center">
   <a href="https://discord.gg/qetVZTRkC"><img src="https://img.shields.io/badge/Discord-Join%20Community-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Join Veyra on Discord" height="36"></a>
